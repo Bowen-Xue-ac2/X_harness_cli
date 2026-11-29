@@ -15,6 +15,7 @@ export interface CliCompletionItem {
   readonly label: string
   readonly insert: string
   readonly scope: string
+  readonly sourceIdentity?: string
   readonly connectionGeneration?: number
   readonly connectorResource?: { readonly server: string; readonly uri: string }
   readonly pathKind?: 'file' | 'directory'
@@ -49,11 +50,9 @@ export function findTrigger(text: string, cursor: number): TriggerMatch | undefi
   const query = plain[2] ?? ''
   const start = offset - query.length - 1
   if (trigger !== '@' && trigger !== '/' && trigger !== '$') return undefined
-  const word = trigger === '$' ? /^(?:all:)?[a-z0-9._-]*$/u : /^[a-z0-9._-]*$/u
-  if (trigger !== '@' && (text.slice(0, start).trim() !== '' || !word.test(query))) {
-    return undefined
-  }
-  const remainder = trigger === '@' ? /^[^\s"\\]*/u : trigger === '$' ? /^[a-z0-9._:-]*/u : /^[a-z0-9._-]*/u
+  if (trigger === '/' && (text.slice(0, start).trim() !== '' || !/^[a-z0-9._-]*$/u.test(query))) return undefined
+  if (trigger === '$' && query !== '' && !/^(?:[a-z][\w.-]*|connector:[\w%:/.-]*)$/u.test(query)) return undefined
+  const remainder = trigger === '@' ? /^[^\s"\\]*/u : trigger === '$' ? /^[\w%:./-]*/u : /^[a-z0-9._-]*/u
   const suffix = remainder.exec(text.slice(offset))?.[0] ?? ''
   return { trigger, start, end: offset + suffix.length, query }
 }

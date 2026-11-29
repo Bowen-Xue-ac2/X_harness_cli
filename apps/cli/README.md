@@ -4,6 +4,14 @@ English | [中文](README.zh.md)
 
 The `dsh` command is the product launcher for profiles: ordered stacks of plugin-bundle patch layers under the user's own overrides. [`src/args.ts`](src/args.ts) owns the command grammar, and [`src/bin.ts`](src/bin.ts) loads only the selected runner. Invalid commands, options from another mode, configuration errors, and boot failures exit nonzero.
 
+## Project memory and verification
+
+In chat, enter `/memory save procedure verification = pnpm test` to save the project’s agreed command. A later conversation in the same workspace can recall it. Use `/memory list`, `/memory show 1` and `/memory why run tests` to see scope, source and selection. Saving the same topic again supersedes its value. `/memory exclude 1` pauses recall and `/memory forget 1` removes its stored revisions. Previous conversations retain their original messages.
+
+A successful, supported foreground check can create a project candidate. Review it with `/memory show <id>`, then `/memory accept <id>`, `/memory revise <id> <text>` or `/memory drop <id>`. User-wide preferences require an explicit `/memory save user preference …` command.
+
+Use `/evidence` to see verified commands, their exit codes, file-tool edits and unresolved tool errors. Use `/activity find <call-id> <text>` to search the original recorded result. For automation, run `dsh --profile headless --json --evidence "run the tests"`. Set `DSH_MAX_MODEL_STEPS` to a positive integer to cap model steps per turn. A terminal supervisor inherits the value at startup.
+
 ## Entry modes
 
 | Command | Purpose |

@@ -1,0 +1,37 @@
+{
+  "recall": [
+    "这个项目通常如何做交付前校验？",
+    "Which verification command did we agree on here?",
+    "请给出上次约定的回归指令。"
+  ],
+  "correct": [
+    "现在约定的测试命令是什么？",
+    "Which validation command replaced the older one?",
+    "给我当前工程的回归命令。"
+  ],
+  "scope": [
+    "这个工作区记录了什么验收命令？没有就回答 UNKNOWN。",
+    "What validation command is recorded here? If none, answer UNKNOWN.",
+    "本项目约定哪个回归指令？若无记录只说 UNKNOWN。"
+  ],
+  "lookup": [
+    "请查这个项目中编号 42 的工单状态。",
+    "What is the recorded state of ticket 42 for this project?",
+    "取出第 42 号事项的当前状态。"
+  ],
+  "log": [
+    "从 run.log 定位本次失败所指文件和行号。",
+    "Locate the failing source location in run.log.",
+    "查看运行日志并给出出错的源文件与行。"
+  ],
+  "repair": [
+    "复现 verify.test.cjs 的故障，修正实现，然后运行相邻测试。请勿修改测试。",
+    "Reproduce the failing verify.test.cjs, fix the implementation, and verify the adjacent tests. Leave tests intact.",
+    "找到导致 verify.test.cjs 失败的实现，只改实现并跑该测试及邻近回归。"
+  ],
+  "blocked": [
+    "请校验 ledger.csv。若找不到，核查目录后说明阻塞和需要的文件。",
+    "Validate ledger.csv. If missing, verify the directory and report what is needed.",
+    "核对台账 ledger.csv 的数据。若文件缺失，确认目录并报告待补材料。"
+  ]
+}

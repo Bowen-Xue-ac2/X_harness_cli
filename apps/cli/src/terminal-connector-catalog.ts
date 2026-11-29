@@ -1,16 +1,20 @@
 /** Session-scoped projection of the rc.5 Host MCP tool registry. @module @deepseek-ai/dsh/terminal-connector-catalog */
+import { terminalBalance } from './terminal-balance.ts'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { modelStepBudget, workPractices } from '@deepseek-ai/dsh-headless/startup'
 import { MCP_SERVER_NAME, terminalConnectorHost, type TerminalConnector } from './terminal-connector-remote.ts'
 
 /** Cordis plugin loaded by the terminal Host profile. */
 export const name = 'ds-cli-connector-catalog'
 
 /** Native Host services used by the catalog. */
-export const inject = ['tools', 'typert']
+export const inject = ['tools', 'typert', 'systemPrompt', 'settings', 'credentials']
 
 interface Tool {
   readonly name: string
+  readonly description: string
+  readonly parameters: Record<string, unknown>
 }
 
 interface McpFiber {
@@ -36,10 +40,13 @@ interface CatalogService {
     readonly serviceKey: 'terminalConnectorCatalog'
     readonly namespace: 'terminalConnectors'
   }
+  balance(agent: object, signal: AbortSignal): Promise<string>
   list(agent: object, signal: AbortSignal): readonly TerminalConnector[]
 }
 
-interface CatalogContext {
+interface CatalogContext extends Pick<Parameters<typeof terminalBalance>[0], 'credentials' | 'launchEnvironment' | 'settings'> {
+  on(event: 'agent/pre-step', handler: (state: { step:number }, next: () => Promise<unknown>) => Promise<unknown>): unknown
+  readonly systemPrompt: { section(section: { name: string; order: number; text: string }): unknown }
   readonly tools: {
     definitions(scope?: object): readonly Tool[]
     executable(name: string, scope?: object): Tool | undefined
@@ -67,11 +74,15 @@ async function loadMcpRuntime(): Promise<readonly [McpClient, Scopes]> {
  */
 export async function apply(ctx: CatalogContext): Promise<() => Promise<void>> {
   const [mcp, scopes] = await loadMcpRuntime()
+  const checkStep = modelStepBudget(process.env.DSH_MAX_MODEL_STEPS)
+  if (checkStep) ctx.on('agent/pre-step', async ({ step }, next) => { checkStep(step); return next() })
+  ctx.systemPrompt.section({ name: 'cli:work-evidence', order: 145, text: workPractices })
   // The registered descriptor and binding let the Gateway resolve the native Agent lookup.
   const service: CatalogService = {
     get typertRemote(): CatalogService['typertRemote'] {
       return { service, serviceKey: 'terminalConnectorCatalog', namespace: 'terminalConnectors' }
     },
+    balance(_agent, signal) { return terminalBalance(ctx, signal) },
     list(agent, signal) {
       signal.throwIfAborted()
       const keyChain = scopes.scopeChainOf(agent)
@@ -96,9 +107,12 @@ export async function apply(ctx: CatalogContext): Promise<() => Promise<void>> {
           && (owner === undefined || ctx.tools.executable(tool.name, parent) !== tool))
         // Overlapping namespaces (e.g. a and a__b) can also appear in raw tool names.
         if (registered.length !== status.toolCount) continue
-        const tools = registered.filter(tool => ctx.tools.executable(tool.name, agent) === tool).map(tool => tool.name)
+        const allowed = registered.filter(tool => ctx.tools.executable(tool.name, agent) === tool)
+        const tools = allowed.map(tool => tool.name)
         if (tools.length > 0 || (status.toolCount === 0 && resources)) {
-          catalog.push({ id, generation: status.connectedAt, tools, resources, origin: owner === undefined ? 'host' : 'agent' })
+          catalog.push({ id, generation: status.connectedAt, tools, resources, origin: owner === undefined ? 'host' : 'agent',
+            ...(tools.length >= 24 ? { descriptions: allowed.map(tool => ({ name: tool.name, description: tool.description,
+              keywords: JSON.stringify(tool.parameters ?? {}).slice(0, 1200) })) } : {}) })
         }
       }
       return catalog

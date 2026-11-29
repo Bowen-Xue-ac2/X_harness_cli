@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 Tool registry and execution pipeline. Tool plugins register their schemas and executors; the agent loop executes each call through `tools/pre-execute` (the extensible allow/deny gate) → monotonic registered guards → `tools/execute` (an around-dispatch wrapper for timeout/retry/metrics plugins) → `tools/post-execute` (inspect/replace the result, attach context) → the definition-owned `finalizeContent` boundary → the observe-only `tools/result` notification. The registry also owns HOW its tools are presented to the model — its `mode` config selects native function calling, [Code Mode](#code-mode), or both, and one agent shadows that default for itself with `presentAs`.
 
+When a scope exposes at least 24 MCP tools, the model initially sees `tool_search` and the names of connected providers. Searches rank up to five permitted operations by exact name, translated intent, description and parameter metadata. A successful search makes the matching schemas available to the same Agent. Dispatch checks the live scope again. Smaller catalogs and scopes that disallow search keep their normal schema presentation.
+
 ## Service: `ToolRuntime` (ctx key: `tools`)
 
 ### Config

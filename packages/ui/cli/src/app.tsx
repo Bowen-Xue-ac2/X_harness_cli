@@ -165,7 +165,7 @@ export function CliApp({
       {compact ? <InkText dimColor wrap="truncate-end">
         {view.permission === 'danger-full-access' ? <InkText color="yellow">bypass permissions on · </InkText>
           : view.permission ? `${view.permission} on · ` : ''}{view.mode ? `${view.mode} · ` : ''}
-        / Commands · @ References · $ Skills · Ctrl+T Transcript
+        / Commands · @ References · $ Skills/MCP · Ctrl+T Transcript
       </InkText> : <>
         <ModeBadge view={view} />
         <Box flexDirection="row">

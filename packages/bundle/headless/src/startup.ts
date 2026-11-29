@@ -8,6 +8,8 @@
 import { Command } from 'commander'
 import type { Context } from '@deepseek-ai/cordis'
 import { parseCmdline } from '@deepseek-ai/dsh-cmdline'
+export { chatMemory, memoryWorkspace } from './chat-memory.ts'
+export { WorkEvidence, workPractices, modelStepBudget } from './work-evidence.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'headless-startup'
@@ -26,6 +28,7 @@ export interface HeadlessStartupValues {
   sessionId?: string
   /** Emit newline-delimited JSON records on stdout. */
   json?: boolean
+  evidence?: boolean
 }
 
 /**
@@ -39,6 +42,7 @@ function headlessCommand(): Command {
     .helpOption('-h, --help', 'show this help')
     .option('--session-id <id>', 'resume a saved headless session in this directory')
     .option('--json', 'write newline-delimited JSON records')
+    .option('--evidence', 'include verification commands and their recorded outcomes')
     .argument('[task...]', 'the task text; multiple words are joined by spaces')
     .addHelpText('after', `
 Examples:
@@ -57,9 +61,9 @@ export function apply(ctx: Context): void {
   program.action(() => {
     const task = program.args.join(' ')
     if (task.trim() === '') program.error('error: a task is required, for example: dsh --profile headless "run the tests"')
-    const { sessionId, json } = program.opts<{ sessionId?: string; json?: boolean }>()
+    const { sessionId, json, evidence } = program.opts<HeadlessStartupValues>()
     ctx.provide(HEADLESS_STARTUP_SERVICE, {
-      task, ...(sessionId === undefined ? {} : { sessionId }), ...(json === true ? { json } : {}),
+      task, ...(sessionId === undefined ? {} : { sessionId }), ...(json === true ? { json } : {}), ...(evidence ? { evidence } : {}),
     } satisfies HeadlessStartupValues)
   })
   parseCmdline(ctx, program)

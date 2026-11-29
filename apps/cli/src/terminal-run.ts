@@ -10,7 +10,8 @@ import { Command, CommanderError } from 'commander'
 import {
   createInteractiveIo, statsSummary, type CliSubmission, type CliViewItem, type CliViewState, type InteractiveIo,
 } from '@deepseek-ai/dsh-cli-ui'
-import { expandHomePath } from '@deepseek-ai/dsh-home-paths'
+import { expandHomePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { chatMemory, memoryWorkspace, WorkEvidence } from '@deepseek-ai/dsh-headless/startup'
 import {
   openTerminalHost, requireHostResult, type TerminalApprovalOutcome, type TerminalApprovalRequest,
   type TerminalHost, type TerminalPermissionCatalog, type TerminalSessionEvent, type TerminalWorkspace,
@@ -28,7 +29,7 @@ import { TerminalMcpResources } from './terminal-mcp-resources.ts'
 import { runTerminalAgents, runTerminalTeam } from './terminal-delegation.ts'
 import { runTerminalPlugins } from './terminal-plugins.ts'
 import { ensureTerminalHost } from './terminal-supervisor.ts'
-import { applyTerminalActivity, type TerminalActivityItem } from './terminal-activity.ts'
+import { applyTerminalActivity, findActivityText, type TerminalActivityItem } from './terminal-activity.ts'
 import { answerContinuedQuestion, answerTerminalQuestions, chooseTerminalModel } from './terminal-interactions.ts'
 import { TerminalAssets } from './terminal-assets.ts'
 import { TerminalAutomation } from './terminal-automation.ts'
@@ -55,6 +56,7 @@ function createView() {
   }
   return {
     activity: new Map<string, TerminalActivityItem>(),
+    evidence: new WorkEvidence(true),
     modelSteps: new Map<string, number>(),
     activeTools: new Set<string>(),
     blocks: new Map<number, AssistantBlock>(),
@@ -365,6 +367,7 @@ function publishAssistant(view: ReturnType<typeof createView>): void {
 
 function showEvent(view: ReturnType<typeof createView>, event: TerminalSessionEvent): void {
   const { items, stats } = view.getSnapshot()
+  view.evidence.observe(event)
   const data = record(event.data)
   let item: CliViewItem | undefined
   const stepKey = JSON.stringify([data.turn, data.step])
@@ -569,14 +572,14 @@ export async function runTerminal(args: readonly string[], patches: readonly str
       return result.values
     }
 
-    async function submitPrompt(sessionId: string, text: string, withAttachments = false, mode: 'queue' | 'steer' = 'queue'): Promise<void> {
+    async function submitPrompt(sessionId: string, text: string, withAttachments = false, mode: 'queue' | 'steer' = 'queue', memory?: string): Promise<void> {
       const attachments = withAttachments ? assets.pending(sessionId).map(item => item.part) : []
       const identity = JSON.stringify([mode, text, ...attachments])
       const open = unacknowledged.get(sessionId)
       const requestId = open?.text === identity ? open.requestId : randomUUID()
       unacknowledged.set(sessionId, { text: identity, requestId })
       requireHostResult(await remote.session.prompt({
-        sessionId, requestId, mode, content: [{ type: 'text', text }, ...attachments],
+        sessionId, requestId, mode, content: [...(memory ? [{ type: 'text' as const, text: memory }] : []), { type: 'text', text }, ...attachments],
       }, signal))
       unacknowledged.delete(sessionId)
       if (withAttachments) assets.clear(sessionId)
@@ -642,6 +645,7 @@ export async function runTerminal(args: readonly string[], patches: readonly str
       }
       pendingToolTargets.clear()
       view.activity.clear()
+      view.evidence.reset()
       view.modelSteps.clear()
       view.activeTools.clear()
       view.blocks.clear()
@@ -707,6 +711,10 @@ export async function runTerminal(args: readonly string[], patches: readonly str
               if (typeof id === 'string') pendingToolTargets.delete(id)
             }
             display(frame.event)
+            if (type === 'turn/end' && current?.sessionId === session.sessionId) {
+              try { view.evidence.propose(memoryWorkspace(current.cwd, current.workspace.path), resolveDshHome(), session.sessionId) }
+              catch (error) { view.notice(message(error)) }
+            }
           }
         }
       })().catch((error) => {
@@ -726,7 +734,7 @@ export async function runTerminal(args: readonly string[], patches: readonly str
       await attach(session)
     }
 
-    async function sendToPreset(draft: CliSubmission, source: TerminalActiveSession): Promise<boolean> {
+    async function sendToPreset(draft: CliSubmission, source: TerminalActiveSession, memory?: string): Promise<boolean> {
       const selected = draft.selections.filter(item => item.kind === 'agent')
       if (selected.length === 0) return false
       if (assets.pending(source.sessionId).length > 0) {
@@ -793,13 +801,13 @@ export async function runTerminal(args: readonly string[], patches: readonly str
         : []
       const routed = resolveTerminalSubmission({
         text, sessionId: target.sessionId,
-        ...(skill === undefined ? {} : { skill: { name: skill.id, sessionId: target.sessionId } }),
+        ...(skill === undefined ? {} : { skill: { name: skill.id, sessionId: target.sessionId, sourceIdentity: skill.sourceIdentity } }),
       }, { skills, commands: [] })
       approvalTarget = target.sessionId
       try {
         requireHostResult(await remote.session.prompt({
           sessionId: target.sessionId, requestId: pending.requestId, mode: 'queue',
-          content: [{ type: 'text', text: routed.text }],
+          content: [...(memory ? [{ type: 'text' as const, text: memory }] : []), { type: 'text', text: routed.text }],
         }, signal))
         presetAttempts.delete(source.sessionId)
         await attach(target).catch(error => view.notice(`Sent to ${target.sessionId}. ${message(error)}`))
@@ -849,17 +857,25 @@ export async function runTerminal(args: readonly string[], patches: readonly str
           || submission.selections.some(item => item.scope !== terminalComposerScope(session))) {
           throw new Error('The draft belongs to another terminal context. Pick its references again.')
         }
-        if (await sendToPreset(submission, session)) continue
-        const selectedSkill = submission.selections.find(item => item.kind === 'skill')
+        const memory = chatMemory({ text: line, workspace: memoryWorkspace(session.cwd, session.workspace.path),
+          source: session.sessionId, home: resolveDshHome() })
+        if (memory.reply !== undefined) {
+          view.notice(memory.reply)
+          continue
+        }
+        if (await sendToPreset(submission, session, memory.context)) continue
+        const selectedSkills = submission.selections.filter(item => item.kind === 'skill')
         const isLocal = action !== undefined && LOCAL_COMMANDS.has(action.slice(1))
-        const isCandidate = selectedSkill !== undefined || (!isLocal && /^\s*[/$][a-z0-9]/u.test(line))
+        const isCandidate = !isLocal && (selectedSkills.length > 0 || /(?:^\s*\/|(?:^|\s)\$)[a-z0-9]/u.test(line))
         const [skills, commands] = isCandidate ? await Promise.all([
           activeHost.remote.skills.list({ sessionId: session.sessionId }, signal),
-          selectedSkill === undefined && action !== undefined ? remote.commands.list(session.sessionId) : undefined,
+          selectedSkills.length === 0 && action !== undefined ? remote.commands.list(session.sessionId) : undefined,
         ]) : [undefined, undefined]
         const routed = resolveTerminalSubmission({
           text: line, sessionId: session.sessionId,
-          ...(selectedSkill === undefined ? {} : { skill: { name: selectedSkill.id, sessionId: session.sessionId } }),
+          selectedSkills: selectedSkills.map(skill => ({
+            name: skill.id, sessionId: session.sessionId, sourceIdentity: skill.sourceIdentity,
+          })),
         }, {
           skills: skills === undefined ? [] : requireHostResult(skills).skills,
           commands: commands === undefined ? [] : requireHostResult(commands),
@@ -872,7 +888,7 @@ export async function runTerminal(args: readonly string[], patches: readonly str
           ])
           const prepared = await preparePluginReferences(activeHost, session.sessionId, text, submission.selections, signal)
           const queued = view.getSnapshot().busy
-          await submitPrompt(session.sessionId, prepared, true)
+          await submitPrompt(session.sessionId, prepared, true, 'queue', memory.context)
           if (queued) view.notice('Message accepted for the next turn')
           continue
         }
@@ -886,8 +902,8 @@ export async function runTerminal(args: readonly string[], patches: readonly str
           case '/help':
             view.notice([
               '/  Commands · /session  /usage  /status  /ps · Type a name to find more',
-              '@  References · Files, Sessions, Agents, Connectors, Plugins',
-              '$  Skills · Choose a skill and add your task',
+              '@  Reference a file, folder, session or plugin',
+              '$  Use a skill or MCP connector in your message',
               '↑/↓ Select · Enter Choose · Tab Complete · Esc Close · Ctrl+T Transcript',
               '/steer <instruction> · Add to current work at the next step · /cancel · Stop the active turn',
             ].join('\n'))
@@ -910,9 +926,11 @@ export async function runTerminal(args: readonly string[], patches: readonly str
             const state = view.getSnapshot()
             const phase = state.progress === 'thinking' ? 'thinking' : state.progress === 'responding' ? 'responding'
               : state.progress === 'tools' ? 'running tools' : state.busy ? 'working' : 'idle'
+            const balance = await remote.terminalConnectors.balance(session.sessionId, signal)
+              .then(requireHostResult).catch(() => 'DeepSeek balance unavailable · Host lookup failed')
             view.notice([`Session ${session.sessionId} · ${phase}`, `Workspace ${session.workspace.title}`, `Directory ${session.cwd}`,
               `Agent ${state.mode ?? 'default'} · Permission ${state.permission}`,
-              `Last request model ${view.lastModel ?? '(none yet)'}`].join('\n'))
+              `Last request model ${view.lastModel ?? '(none yet)'}`, balance].join('\n'))
             break
           }
           case '/ps':
@@ -995,9 +1013,24 @@ export async function runTerminal(args: readonly string[], patches: readonly str
           case '/questions':
             view.notice(await answerContinuedQuestion(activeHost, io, session.sessionId))
             break
+          case '/evidence':
+            view.notice(view.evidence.format())
+            break
           case '/activity': {
             const rows = [...view.activity.values()]
             const id = (row: TerminalActivityItem): string => `${row.callId}@${row.turn}.${row.step}`
+            const find = /^find\s+(\S+)\s+(.{1,240})$/u.exec(arg?.trim() ?? '')
+            if (find) {
+              const matches = rows.filter(row => id(row) === find[1] || row.callId === find[1])
+              const seq = matches.length === 1 ? matches[0]?.resultSeq : undefined
+              if (seq === undefined) { view.notice('Choose a unique completed call from /activity'); break }
+              const page = requireHostResult(await remote.session.page({
+                address: { kind: 'session', sessionId: session.sessionId }, beforeSeq: seq + 1,
+              }, signal))
+              const result = page.records.find(entry => entry.event.seq === seq)?.event
+              view.notice(result ? findActivityText(result, find[2] ?? '') : 'The result is unavailable in this session.')
+              break
+            }
             const [selected, pageText, extra] = arg?.trim().split(/\s+/u) ?? []
             if (selected === undefined) {
               view.notice(rows.length === 0 ? 'No tool activity in the current view.' : rows.slice(-24).map(row =>

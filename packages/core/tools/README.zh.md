@@ -4,6 +4,8 @@
 
 工具注册表与执行流水线。工具插件注册各自的 schema 和执行器；agent loop（智能体循环）依次让每次调用经过 `tools/pre-execute`（可扩展的允许／拒绝门禁）→ 已注册的单调守卫 → `tools/execute`（供超时／重试／指标插件使用的环绕分发包装层）→ `tools/post-execute`（检查／替换结果、附加上下文）→ 由工具定义持有的 `finalizeContent` 边界 → 仅观测的 `tools/result` 通知。注册表还决定以何种方式向模型呈现工具：`mode` 配置可以选择原生 Function Calling（函数调用）、[Code Mode](#code-mode)，或同时选择两者；单个 agent 可用 `presentAs` 为自己遮蔽该默认值。
 
+当作用域内可见的 MCP 工具达到 24 个，首轮向模型提供 `tool_search` 和当前连接的供应方名称。搜索按精确名称、中英意图、用途和参数信息选取最多五项，匹配的 schema 仅加载给发起搜索的 Agent。执行时再次核对当前作用域。小目录和限制搜索的作用域沿用常规工具声明。
+
 ## 服务：`ToolRuntime`（ctx 键：`tools`）
 
 ### 配置

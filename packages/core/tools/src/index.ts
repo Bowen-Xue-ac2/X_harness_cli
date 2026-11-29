@@ -26,6 +26,9 @@ import type { CodeSdkLanguage } from './code-mode.ts'
 import { renderToolsSdk } from './ts-types.ts'
 import type { ToolSdkSchema } from './ts-types.ts'
 import { renderToolsSdkPy } from './py-types.ts'
+import { defineTool as createTool } from './schema.ts'
+import { matchToolSchemas } from './tool-search.ts'
+export { matchToolSchemas } from './tool-search.ts'
 
 /**
  * Language → SDK-section renderer. The registry looks up the loaded
@@ -822,6 +825,35 @@ export class ToolRuntime extends Service {
    * transport is stateless beyond its closures over `this`.
    */
   private codeTransport: ToolDefinition | undefined
+  private readonly discovered = new WeakMap<ScopeKey, Set<string>>()
+  private readonly connectorSearch = createTool({
+    name: 'tool_search',
+    description: 'Find available connector tools by purpose, exact name or parameter. Use this before choosing a connector operation.',
+    parameters: { query: { type: 'string', required: true, description: 'The task, tool name or parameter to look for.' } },
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+    execute: async ({ query }, exec) => {
+      const scope = exec.agent
+      if (!scope) throw new Error('Tool search requires an active agent.')
+      const available = this.schemas(scope).filter(schema => schema.name.startsWith('mcp__'))
+      const matches = matchToolSchemas(query, available)
+      const names = this.discovered.get(scope) ?? new Set<string>()
+      for (const schema of matches) names.add(schema.name)
+      this.discovered.set(scope, names)
+      if (matches.length) this.ctx.emit('tools/change')
+      return matches.length ? JSON.stringify(matches) : 'No matching connector tools.'
+    },
+  })
+
+  private offered(scope: ScopeKey | undefined, view: ToolView): ToolDefinition[] {
+    const all = [...view.visible.values()]
+    if (!scope || view.visible.get('tool_search') !== this.connectorSearch) return all
+    const loaded = this.discovered.get(scope)
+    const providers = new Set(all.filter(tool => tool.name.startsWith('mcp__')).map(tool => tool.name.split('__')[1]))
+    const search = { ...this.connectorSearch, description: this.connectorSearch.description
+      + ' Connected providers: ' + [...providers].slice(0, 16).join(', ') + '. Search here for remote project information before inspecting local files.' }
+    return all.filter(tool => !tool.name.startsWith('mcp__') || loaded?.has(tool.name))
+      .map(tool => tool === this.connectorSearch ? search : tool)
+  }
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'tools')
@@ -981,7 +1013,7 @@ export class ToolRuntime extends Service {
     const view = this.view(scope)
     const mode = this.modeFor(scope)
     if (mode === 'native') {
-      const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
+      const schemas = this.offered(scope, view).map(definition => this.schemaOf(definition, false))
       return { schemas, knownNames: [...view.knownNames] }
     }
     // Validate the runtime language BEFORE projecting schemas: schemaOf reads
@@ -990,7 +1022,7 @@ export class ToolRuntime extends Service {
     // renderer-table rejection the canonical assembly-time error for a
     // language with no SDK renderer.
     this.requireCodeRuntime(mode)
-    const schemas = [...view.visible.values()].map(definition => this.schemaOf(definition, false))
+    const schemas = this.offered(scope, view).map(definition => this.schemaOf(definition, false))
     if (mode === 'code') {
       return {
         schemas: schemas.filter(schema => schema.name === RUN_CODE_NAME),
@@ -1189,6 +1221,11 @@ export class ToolRuntime extends Service {
     if (this.modeFor(scope) !== 'native') {
       visible.set(RUN_CODE_NAME, this.requireCodeTransport())
     }
+    if (scope && !knownNames.has('tool_search') && layers.every(layer => layer.admits('tool_search'))
+      && [...visible.keys()].filter(name => name.startsWith('mcp__')).length >= 24) {
+      visible.set('tool_search', this.connectorSearch)
+      knownNames.add('tool_search')
+    }
     return { visible, knownNames, restrictableNames }
   }
 
@@ -1237,7 +1274,7 @@ export class ToolRuntime extends Service {
 
   /** Project visible callable tools onto the generated Code Mode SDK contract. */
   private sdkSchemas(scope?: ScopeKey): ToolSdkSchema[] {
-    return [...this.view(scope).visible.values()]
+    return this.offered(scope, this.view(scope))
       .filter(definition => definition.name !== RUN_CODE_NAME)
       .map((definition): ToolSdkSchema => {
         const output = snapshotJsonValue(definition.output.schema)

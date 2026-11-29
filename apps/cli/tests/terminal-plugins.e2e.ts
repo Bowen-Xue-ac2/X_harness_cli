@@ -87,11 +87,13 @@ export function apply(ctx) {
     const concurrent = duplicate.mark()
     pty.send('\r')
     duplicate.send('\r')
-    await pty.until('dscli-fixture-bundle · install applied', install)
+    const first = pty
     const second = duplicate
     await vi.waitFor(() => {
-      expect(second.output(concurrent)).toMatch(/dscli-fixture-bundle · install|already.installed|operation.in.progress/iu)
-    }, { timeout: 15_000 })
+      const outputs = [first.output(install), second.output(concurrent)]
+      expect(outputs.some(output => output.includes('dscli-fixture-bundle · install applied'))).toBe(true)
+      for (const output of outputs) expect(output).toMatch(/install applied|already.installed|operation.in.progress/iu)
+    }, { timeout: 18_000 })
     const selected = JSON.parse(await readFile(profile, 'utf8')) as { dsh: { profile: { bundles: string[] } } }
     expect(selected.dsh.profile.bundles.filter(name => name === packageName)).toEqual([packageName])
     duplicate.send('/exit\r')
@@ -100,15 +102,13 @@ export function apply(ctx) {
     await pty.until('PLUGIN_COMMAND_SENTINEL', install)
     const plugin = pty.mark()
     pty.send('@plugin:dscli-fixture')
-    await pty.until('dscli-fixture-bundle · /fixture', plugin)
-    pty.send('\x1b')
+    await pty.until('dscli-fixture-bundle · Plugin', plugin)
     const clearPlugin = pty.mark()
     pty.send('\x15')
     await pty.until('❯\r', clearPlugin)
     const skill = pty.mark()
     pty.send('$fixture-s')
     await pty.until('$fixture-skill', skill)
-    pty.send('\x1b')
     const clear = pty.mark()
     pty.send('\x15')
     await pty.until('❯\r', clear)

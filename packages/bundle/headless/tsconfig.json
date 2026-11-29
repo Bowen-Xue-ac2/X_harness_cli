@@ -8,6 +8,8 @@
     "src"
   ],
   "references": [
+    { "path": "../../util/home-paths" },
+    { "path": "../../compaction/compaction" },
     {
       "path": "../../../vendor/cordis"
     },

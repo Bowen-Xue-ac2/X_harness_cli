@@ -14,8 +14,12 @@ import z from '@deepseek-ai/schemastery'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type { AgentSetup, ModelSelectionRef } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
+import type {} from '@deepseek-ai/dsh-compaction'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { chatMemory, memoryWorkspace } from './chat-memory.ts'
+import { modelStepBudget, WorkEvidence, workPractices } from './work-evidence.ts'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 // Empty type imports carry the loader Context merge for the settlement await
 // and the cmdline Context merge for the appExit host value.
@@ -36,12 +40,15 @@ export interface Config {
   sessionId?: string
   /** Emit committed events as JSON Lines. */
   json?: boolean
+  /** Include verification receipts in structured output. */
+  evidence?: boolean
 }
 
 export const Config: z<Config> = z.object({
   task: z.string().required(),
   sessionId: z.string(),
   json: z.boolean(),
+  evidence: z.boolean(),
 })
 
 /** Outcome of one owned run interval. */
@@ -110,6 +117,9 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
   // Early process shutdown can dispose the tree while settlement is pending.
   if (agents === undefined || defaultModel === undefined || sessions === undefined) return
 
+  ctx.get('systemPrompt')?.section({ name: 'cli:work-evidence', order: 145, text: workPractices })
+  const checkStep = modelStepBudget(process.env.DSH_MAX_MODEL_STEPS)
+  if (checkStep) ctx.on('agent/pre-step', async ({ step }, next) => { checkStep(step); return next() })
   const selection = defaultModel.currentSelection()
   // This bundle composes no preset roster, so the model-facing rows sit in the
   // host plane and the agent reads them from the global layer. A deployment
@@ -138,6 +148,21 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
   const firstSeq = agent.session.seq
   const write = (event: object): void => { io.stdout.write(JSON.stringify(event) + '\n') }
   if (config.json === true) write({ type: 'session', sessionId: agent.id, cwd })
+  const memory = chatMemory({ text: config.task, workspace: memoryWorkspace(cwd), source: agent.id, home: resolveDshHome() })
+  let directReply = memory.reply
+  if (config.task.trim() === '/compact') {
+    const service = ctx.get('compaction')
+    if (!service) throw new Error('Session compaction is unavailable in this profile.')
+    const compacted = await service.compactNow(agent, new AbortController().signal)
+    directReply = compacted ? 'Compacted ' + String(compacted.shadowedSeqs.length) + ' history items · checkpoint #' + String(compacted.summarySeq) : 'No compactable history yet.'
+  }
+  if (directReply !== undefined) {
+    await sessions.flush(agent.session)
+    if (config.json === true) write({ type: 'final', sessionId: agent.id, reason: { kind: 'completed' }, text: directReply })
+    else io.stdout.write(directReply + '\n')
+    io.exit(0)
+    return
+  }
   const unsubscribe = config.json === true ? ctx.on('session/event', (session, event) => {
     if (session !== agent.session || event.seq < firstSeq) return
     if (event.type === 'turn/start' || event.type === 'turn/end') {
@@ -148,8 +173,12 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
       }
     }
   }) : undefined
+  const evidence = new WorkEvidence()
   let outcome: RunOutcome
   try {
+    if (memory.context) agent.inject(createUserMessage({
+      content: [{ type: 'text', text: memory.context }], source: { kind: 'plugin', plugin: 'project-memory' },
+    }))
     agent.followup(createUserMessage({
       content: [{ type: 'text', text: config.task }],
       source: { kind: 'user' },
@@ -157,11 +186,15 @@ async function run(ctx: Context, config: Config, io: HeadlessIo): Promise<void> 
     await agent.whenIdle()
     await sessions.flush(agent.session)
     outcome = summarize(agent.session.events, firstSeq)
+    for (const event of agent.session.events) if (event.seq >= firstSeq) evidence.observe(event)
+    try { evidence.propose(memoryWorkspace(cwd), resolveDshHome(), agent.id) }
+    catch (error) { io.stderr.write('dsh: Could not save a verification candidate: ' + String(error) + '\n') }
   } finally {
     unsubscribe?.()
   }
-  if (config.json === true) write({ type: 'final', sessionId: agent.id, reason: outcome.reason ?? null, text: outcome.text })
-  else io.stdout.write(outcome.text + '\n')
+  if (config.json === true) write({ type: 'final', sessionId: agent.id, reason: outcome.reason ?? null, text: outcome.text,
+    ...(config.evidence ? { evidence: evidence.report() } : {}) })
+  else io.stdout.write(outcome.text + '\n' + (config.evidence ? evidence.format() + '\n' : ''))
   if (outcome.reason?.kind === 'error') {
     io.stderr.write(`dsh: ${outcome.reason.error.code}: ${outcome.reason.error.message}\n`)
   }

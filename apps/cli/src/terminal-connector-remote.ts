@@ -5,6 +5,7 @@ export interface TerminalConnector {
   readonly id: string
   readonly generation: number
   readonly tools: readonly string[]
+  readonly descriptions?: readonly { name: string; description: string; keywords: string }[]
   readonly resources: boolean
   readonly origin: 'host' | 'agent'
 }
@@ -30,8 +31,13 @@ function parseCatalog(value: unknown): readonly TerminalConnector[] {
       || !entry.tools.every(tool => typeof tool === 'string' && /^[A-Za-z0-9_-]{1,64}$/u.test(tool))) {
       throw new TypeError('Invalid MCP connector catalog entry')
     }
-    const tools: string[] = entry.tools
-    return { id: entry.id, generation: entry.generation, tools, resources: entry.resources, origin: entry.origin }
+    const tools = entry.tools as string[]
+    const descriptions = 'descriptions' in entry && Array.isArray(entry.descriptions)
+      ? (entry.descriptions as unknown[]).filter((d): d is { name: string; description: string; keywords: string } =>
+        typeof d === 'object' && d !== null && 'name' in d && typeof d.name === 'string' && tools.includes(d.name)
+        && 'description' in d && typeof d.description === 'string' && 'keywords' in d && typeof d.keywords === 'string') : undefined
+    return { id: entry.id, generation: entry.generation, tools, resources: entry.resources, origin: entry.origin,
+      ...(descriptions ? { descriptions } : {}) }
   })
 }
 
@@ -52,8 +58,20 @@ const catalog = {
   },
 } as const
 
+function balanceMessage(value: unknown): string {
+  if (typeof value !== 'string' || !value.startsWith('DeepSeek balance') || value.length > 256 || /[\r\n\u001b]/u.test(value)) {
+    throw new TypeError('Invalid DeepSeek balance status')
+  }
+  return value
+}
+
+const balance = {
+  ...catalog, id: packageId + '#terminalConnectors/balance', method: 'balance',
+  result: { mode: 'strict', typeSymbol: packageId + '#Balance', create: () => ({ parse: balanceMessage }), decode: balanceMessage },
+} as const
+
 /** Mount the catalog on the same Gateway and Agent lookup used by file references. */
-export const terminalConnectorRemote = { package: packageId, descriptors: [catalog] } as const
+export const terminalConnectorRemote = { package: packageId, descriptors: [catalog, balance] } as const
 
 /** Register the catalog implementation in the terminal's official Host profile. */
 export const terminalConnectorHost = {

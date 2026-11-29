@@ -8,13 +8,23 @@ Loader 结算后，runner 读取共享的 [`ctx.agentDefaultModel`](../../core/a
 
 每次调用接收一个任务。`dsh --profile headless --json "任务"` 按 JSON Lines 输出会话、回合状态、已提交的文本块和最终结果。最终记录包含 `sessionId`、`reason` 和 `text`。在原目录传入 `--session-id <id>` 可续接已保存的 headless 会话。省略 `--json` 时，stdout 输出最后一条非空助手文本。
 
+传入 `--evidence` 可查看验证摘要。搭配 `--json` 时，最终记录新增 `evidence` 对象，区分实际退出码、失败、缺少退出证据和未运行。文件清单记录成功的 edit/write 工具调用。可用 `--session-id <id> /compact` 压缩保存过的会话，再继续工作。此入口与终端共用项目级 `/memory` 命令。
+
 ## 模型体验
 
-无影响，因为 runner 把任务作为普通用户消息提交，并使用组合包配置的提示词和工具。
+### 项目记忆与验证指引
+
+#### 模型看到的内容
+
+runner 提交用户原话，在 2 KiB 预算内补入相关已确认记忆，并提供简短工作验证指引。
+
+#### Token 影响
+
+每次请求包含固定的验证指引，来自 `project-memory` 的召回内容最多为 2 KiB。
 
 #### KV Cache 影响
 
-无；runner 不向请求前缀添加任何内容。
+工作验证指引保持稳定。已保存事实随项目和当前请求而变化。
 
 ## 已知限制与暂缓事项
 

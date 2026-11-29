@@ -259,6 +259,7 @@ interface TerminalModelCatalog {
 export interface ClientRemote extends TerminalPluginsRemote, TerminalAutomationRemote, TerminalForgeRemote {
   $mount(contribution: unknown): Promise<() => Promise<void>>
   readonly terminalConnectors: {
+    balance(sessionId: string, signal: AbortSignal): Promise<HostResult<string>>
     list(sessionId: string, signal: AbortSignal): Promise<HostResult<readonly TerminalConnector[]>>
   }
   readonly workspace: WorkspaceRemote

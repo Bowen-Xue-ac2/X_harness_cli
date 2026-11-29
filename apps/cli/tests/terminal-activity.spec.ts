@@ -1,5 +1,18 @@
 import { expect, it } from 'vitest'
-import { projectTerminalActivity } from '../src/terminal-activity.ts'
+import { findActivityText, projectTerminalActivity } from '../src/terminal-activity.ts'
+
+it('finds a middle failure in the original journal without expanding the activity preview', () => {
+  const text = 'INFO pass\n'.repeat(6000) + 'ERROR src/parser.ts:317\n' + 'INFO pass\n'.repeat(6000)
+  const result = { seq: 17, type:'tool/result', data:{ turn:1, step:1, message:{
+    toolCallId:'long', isError:false, content:[{ type:'text',text }] } } }
+  const [card] = projectTerminalActivity([result])
+  expect(card?.resultSeq).toBe(17)
+  expect(card?.output).not.toContain('src/parser')
+  const excerpt = findActivityText(result, 'error')
+  expect(excerpt).toContain('Result #17 · output line 6001')
+  expect(excerpt).toContain('ERROR src/parser.ts:317')
+  expect(excerpt.length).toBeLessThan(800)
+})
 
 it('joins out-of-order call and result frames once and uses the committed timing', () => {
   const start = { seq: 4, time: 100, type: 'tool/call', data: {

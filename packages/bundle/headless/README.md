@@ -8,13 +8,23 @@ After the Loader settles, the runner reads the shared [`ctx.agentDefaultModel`](
 
 Each invocation accepts one task. `dsh --profile headless --json "task"` writes a session record, turn status, committed text blocks, and a final record as JSON Lines. The final record contains `sessionId`, `reason`, and `text`. From the original directory, pass `--session-id <id>` to continue that saved headless session. Without `--json`, stdout contains the last non-empty assistant text.
 
+Use `--evidence` for a verification summary. With `--json` the final record gains an `evidence` object. Its checks distinguish observed exit codes, unsuccessful calls, missing exit evidence and a task that ran no check. File changes cover successful edit/write tool calls. Pass `--session-id <id> /compact` to checkpoint a saved session before continuing it. The same project-scoped `/memory` commands work here and in terminal chat.
+
 ## Model Experience
 
-None, as the runner submits the task as an ordinary user message and uses the prompts and tools configured by the bundles.
+### Project memory and verification guidance
+
+#### What the model sees
+
+The runner sends the human prompt, adds relevant confirmed notes within a 2 KiB budget, and supplies concise instructions on checking results.
+
+#### Token effect
+
+Verification guidance has a fixed cost. Recalled text from `project-memory` adds up to 2 KiB per request.
 
 #### KV Cache effect
 
-None; the runner adds nothing to the request prefix.
+The workflow guidance is stable. Relevant saved facts vary with the project and request.
 
 ## Known Limitations and Deferred Work
 

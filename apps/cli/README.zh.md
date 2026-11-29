@@ -4,6 +4,14 @@
 
 `dsh` 是 DeepSeek Harness 中用于启动 profile 的命令；profile 由多个插件组合包 patch 层按顺序叠加而成，其上再应用用户自己的覆盖配置。[`src/args.ts`](src/args.ts) 负责命令语法，[`src/bin.ts`](src/bin.ts) 只加载选中的运行器。无效命令、来自其他模式的选项、配置错误和启动失败都会以非零状态退出。
 
+## 项目记忆与验证
+
+在普通聊天输入 `记住本项目用命令 pnpm test 验证`。下次在同一工作区问“怎么跑回归”即可召回约定。用 `/memory list` 看编号、`/memory show 1` 看来源和作用域、`/memory why 怎么跑回归` 看选择原因。再次保存同一主题会替代旧值。`/memory exclude 1` 暂停召回，`/memory forget 1` 删除存储的各版本，旧会话仍保留原消息。
+
+常见验证命令成功后会生成带执行记录的候选。用 `/memory show <id>` 查看，再用 `/memory accept <id>`、`/memory revise <id> <新内容>` 或 `/memory drop <id>` 处理。跨项目偏好需要显式输入 `/memory save user preference 主题 = 内容`。
+
+用 `/evidence` 查看验证命令、退出码、文件工具改动和未解除的工具错误。用 `/activity find <调用编号> <关键词>` 定位原始结果。自动化入口是 `dsh --profile headless --json --evidence "跑测试"`。环境变量 `DSH_MAX_MODEL_STEPS` 接受正整数，限制每轮模型步数；常驻终端 Host 在启动时读取该值。
+
 ## 入口模式
 
 | 命令 | 用途 |

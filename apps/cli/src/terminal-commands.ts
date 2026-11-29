@@ -19,6 +19,7 @@ export interface TerminalSkillDescriptor {
 export interface TerminalSkillChoice {
   readonly name: string
   readonly sessionId: string
+  readonly sourceIdentity?: string | undefined
 }
 
 /** Local, registered, or model-facing outcome of parsing the draft. */
@@ -30,7 +31,7 @@ export type TerminalSubmission =
 // The first seven rows are visible for a bare slash. Other commands are one prefix away.
 const SHORTCUTS = [
   ['session', 'Open a saved session'], ['usage', 'Show token and timing totals for this session'],
-  ['status', 'Show workspace, model, permissions and progress'], ['ps', 'List active jobs and shells'],
+  ['status', 'Show workspace, model, permissions and DeepSeek balance'], ['ps', 'List active jobs and shells'],
   ['model', 'Choose a model and reasoning effort'], ['permission', 'Change permissions'],
   ['help', 'Show commands and keyboard shortcuts'],
   ['activity', 'Inspect tool calls'], ['agent', 'Choose the main Agent'], ['agents', 'Inspect delegated work'],
@@ -41,7 +42,7 @@ const SHORTCUTS = [
   ['connectors', 'Manage MCP servers'], ['diff', 'Show the latest workspace changes'],
   ['exit', 'Disconnect this terminal'], ['export', 'Export this conversation'], ['files', 'Browse workspace files'],
   ['fork', 'Branch this conversation'], ['history', 'Load older messages'], ['jobs', 'Read or manage background jobs'],
-  ['mcp', 'Manage MCP servers'], ['mode', 'Choose the main Agent'], ['new', 'Start a new conversation'],
+  ['evidence', 'Show recorded checks and file edits'], ['mcp', 'Manage MCP servers'], ['memory', 'Inspect, correct or forget saved notes'], ['mode', 'Choose the main Agent'], ['new', 'Start a new conversation'],
   ['pin', 'Pin this session'], ['plugins', 'Manage Host plugins'], ['questions', 'Answer a pending question'],
   ['quit', 'Disconnect this terminal'], ['rename', 'Rename this session'],
   ['resume', 'Open a saved session by ID'], ['schedule', 'Manage scheduled messages'],
@@ -60,7 +61,9 @@ export const LOCAL_COMMANDS: ReadonlySet<string> = new Set(SHORTCUTS.map(([name]
  * @returns the featured commands for an empty query, or matching local commands.
  */
 export function terminalShortcuts(query: string): readonly (readonly [string, string])[] {
-  return query === '' ? SHORTCUTS.slice(0, 7) : SHORTCUTS.filter(([name]) => name.startsWith(query))
+  const aliases: Readonly<Record<string, string>> = { connectors: 'mcp', mode: 'agent', quit: 'exit', sessions: 'session' }
+  return query === '' ? SHORTCUTS.slice(0, 7) : SHORTCUTS.filter(([name]) => !Object.hasOwn(aliases, name)
+    && (name.startsWith(query) || Object.entries(aliases).some(([alias, target]) => target === name && alias.startsWith(query))))
 }
 
 /**
@@ -70,7 +73,12 @@ export function terminalShortcuts(query: string): readonly (readonly [string, st
  * @returns the single action indicated by the draft.
  */
 export function resolveTerminalSubmission(
-  input: { readonly text: string; readonly sessionId: string; readonly skill?: TerminalSkillChoice },
+  input: {
+    readonly text: string
+    readonly sessionId: string
+    readonly skill?: TerminalSkillChoice
+    readonly selectedSkills?: readonly TerminalSkillChoice[]
+  },
   catalog: {
     readonly skills: readonly TerminalSkillDescriptor[]
     readonly commands: readonly TerminalCommandDescriptor[]
@@ -79,15 +87,19 @@ export function resolveTerminalSubmission(
 ): TerminalSubmission {
   const token = /^\s*([/$])([a-z0-9._-]+)(?=\s|$)/u.exec(input.text)
   const name = token?.[2]
-  if (input.skill !== undefined) {
-    if (input.skill.sessionId !== input.sessionId || name !== input.skill.name
-      || !catalog.skills.some(entry => entry.name === name)) {
+  const chosen = input.selectedSkills ?? (input.skill ? [input.skill] : [])
+  const words = new Set(input.text.split(/\s+/u))
+  for (const skill of chosen) {
+    if (skill.sessionId !== input.sessionId || !(words.has('$' + skill.name) || token?.[0].trim() === '/' + skill.name)
+      || !catalog.skills.some(entry => entry.name === skill.name
+        && (skill.sourceIdentity === undefined || skill.sourceIdentity === entry.path))) {
       throw new Error('The selected Skill is no longer available. Pick it again in this session.')
     }
-    return { kind: 'prompt', text: input.text.replace(/^(\s*)\$/u, '$1/') }
   }
-  if (token?.[1] === '$' && catalog.skills.some(entry => entry.name === name)) {
-    return { kind: 'prompt', text: input.text.replace(/^(\s*)\$/u, '$1/') }
+  if (chosen.length || token?.[1] !== '/') {
+    const text = input.text.replace(/(^|\s)\$([a-z][\w.-]*)(?=\s|$)/gu, (original: string, prefix: string, id: string) =>
+      catalog.skills.some(entry => entry.name === id) ? prefix + '/' + id : original)
+    return { kind: 'prompt', text }
   }
   if (token?.[1] === '/' && name !== undefined) {
     if (catalog.local?.has(name) === true) return { kind: 'local-command', text: input.text }

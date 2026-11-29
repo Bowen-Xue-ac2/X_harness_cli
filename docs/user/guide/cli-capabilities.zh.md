@@ -15,7 +15,7 @@ kind: "reference"
 | 启动、终端参数、活动目录和首个工具 | 在 Windows 运行[双 Shell 验收](../../../apps/cli/tests/terminal-shells.e2e.ts)。将 `DS_CLI_TEST_INSTALL_DIR` 指向临时 npm 安装根目录，使用安装包生成的入口。 |
 | 会话继续、后台 Host | `/sessions`、`dsh host status`、`dsh host stop`。[后台测试](../../../apps/cli/tests/terminal-background.e2e.ts)覆盖 PowerShell 与 Git Bash 的关窗、重连和停机。 |
 | 文件引用、Skill、Agent 与审批 | `@`、`$`、`@agent:`、`/agents`、`/team`。工具执行和审批以 [时间线](../../../apps/cli/tests/terminal-activity.e2e.ts) 与 [委派测试](../../../apps/cli/tests/terminal-delegation.e2e.ts) 的 Host 回执为准。 |
-| 插件与 MCP | `/plugins`、`@plugin:`、`/mcp`、`@connector:`。[插件测试](../../../apps/cli/tests/terminal-plugins.e2e.ts)使用本地包，[MCP 测试](../../../apps/cli/tests/terminal-connectors.e2e.ts)使用 stdio 与回环 HTTP 夹具。第三方服务按提供方流程配置凭据。 |
+| 插件与 MCP | `/plugins`、`@plugin:`、`/mcp`、`$connector:`。[插件测试](../../../apps/cli/tests/terminal-plugins.e2e.ts)使用本地包，[MCP 测试](../../../apps/cli/tests/terminal-connectors.e2e.ts)使用 stdio 与回环 HTTP 夹具。第三方服务按提供方流程配置凭据。 |
 | 文件、附件、轮次改动、导出 | `/files`、`/attach`、`/diff`、`/export`。[文件验收](../../../apps/cli/tests/terminal-assets.e2e.ts)覆盖中文和空格路径、原生图片、Git index 及 Markdown。 |
 | Job、定时任务、持久 Shell | `/jobs`、`/schedule`、`/terminal`。按 Host 回执读取退出状态、字节偏移和投递记录。[自动化验收](../../../apps/cli/tests/terminal-automation.e2e.ts)使用同一 Host 的真实服务。 |
 | 富文档与官方可选组合 | `/browser` 或 `dsh host open --session <id>` 进入同一 Host。通过 **插件** 菜单查看 Git Worktree、Forge、审阅、LiveShare、Office、Computer Use、外部 Agent 等组合。可用性取决于 Host 的组合、平台、安装及账号条件。 |

@@ -59,38 +59,31 @@ function fits(name: string, query: string): boolean {
   return true
 }
 
-const REFERENCE_CATEGORIES = [
-  ['file', 'Files', 'Find files and folders'],
-  ['session', 'Sessions', 'Reference a saved conversation'],
-  ['agent', 'Agents', 'Start with a different Agent'],
-  ['connector', 'Connectors', 'Select an MCP service'],
-  ['plugin', 'Plugins', 'Find enabled plugins'],
-] as const
-
-/** @param match - active trigger. @param scope - receiving context. @returns local completion rows. */
+/** @param match - active trigger. @param scope - receiving context. @returns immediately available commands. */
 export function initialTerminalCompletions(match: TriggerMatch, scope: string): readonly CliCompletionItem[] {
-  if (match.trigger === '/') {
-    return terminalShortcuts(match.query).map(([name, detail]) => ({
-      id: name, kind: 'command', label: '/' + name, insert: '/' + name, detail, scope,
-    }))
-  }
-  if (match.query !== '') return []
-  if (match.trigger === '$') return [{
-    id: 'all', kind: 'category', label: 'Browse skills', insert: '$all:', scope,
-  }]
-  return REFERENCE_CATEGORIES.map(([id, label, detail]) => ({
-    id, kind: 'category', label, insert: `@${id}:`, detail, scope,
+  if (match.trigger !== '/') return []
+  return terminalShortcuts(match.query).map(([name, detail]) => ({
+    id: name, kind: 'command', label: '/' + name, insert: '/' + name, detail, scope,
   }))
 }
 
-/**
- * Return skill or reference candidates without submitting or executing anything.
- * @param host - the attached Host.
- * @param session - the active terminal conversation.
- * @param match - the cursor token to complete.
- * @param resources - discoveries made by the current terminal through native MCP tools.
- * @param signal - caller's menu lifetime.
- * @returns candidates with their originating session scope.
+function uniqueChoices(rows: readonly CliCompletionItem[]): CliCompletionItem[] {
+  const seen = new Set<string>()
+  return rows.filter((row) => {
+    const key = JSON.stringify([row.kind, row.id])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/** Look up symbols in the receiving session without running the selected item.
+ * @param host - attached Host.
+ * @param session - receiving workspace and Agent.
+ * @param match - token under the cursor.
+ * @param resources - discoveries from native MCP tools.
+ * @param signal - menu lifetime.
+ * @returns candidates bound to their originating scope.
  */
 export async function terminalCompletions(
   host: TerminalHost, session: TerminalActiveSession, match: TriggerMatch,
@@ -99,87 +92,71 @@ export async function terminalCompletions(
   const scope = terminalComposerScope(session)
   const lifetime = AbortSignal.any([host.signal, signal])
   const sessionId = session.sessionId
-  const initial = initialTerminalCompletions(match, scope)
-  if (match.trigger === '/' || (match.trigger === '@' && match.query === '')) return initial
+  if (match.trigger === '/') return initialTerminalCompletions(match, scope)
   if (match.trigger === '$') {
-    const { skills } = requireHostResult(await host.remote.skills.list({ sessionId }, lifetime))
-    const prefix = match.query.replace(/^all:/u, '').toLowerCase()
-    const choices = skills.filter(skill => fits(skill.name, prefix))
-      .sort((a, b) => Number(b.name.toLowerCase().startsWith(prefix)) - Number(a.name.toLowerCase().startsWith(prefix)))
-      .map(skill => ({
-        id: skill.name, kind: 'skill' as const, label: '$' + skill.name, insert: '$' + skill.name, scope,
-        detail: skill.description,
-      }))
-    return [...initial, ...choices]
+    const qualified = match.query.startsWith('connector:')
+    const query = qualified ? match.query.slice(10) : match.query
+    const [skills, servers] = await Promise.all([
+      qualified ? [] : host.remote.skills.list({ sessionId }, lifetime).then(result => requireHostResult(result).skills),
+      listTerminalConnectors(host, sessionId, lifetime),
+    ])
+    const split = query.indexOf('/')
+    if (split >= 0) {
+      const server = servers.find(row => row.id === query.slice(0, split))
+      const needle = query.slice(split + 1)
+      return server === undefined ? [] : uniqueChoices(resources.list(sessionId, server)
+        .filter(row => fits(row.name, needle) || fits(row.uri, needle))
+        .map(row => ({
+          id: JSON.stringify([server.id, row.uri]), kind: 'connector', label: row.name, scope,
+          insert: '$connector:' + server.id + '/' + encodeURIComponent(row.uri), detail: 'MCP resource',
+          connectionGeneration: server.generation, connectorResource: { server: server.id, uri: row.uri },
+        })))
+    }
+    const skillNames = new Set(skills.map(row => row.name))
+    const choices: CliCompletionItem[] = [
+      ...skills.filter(row => fits(row.name, query)).map(row => ({
+        id: row.name, kind: 'skill' as const, label: '$' + row.name, insert: '$' + row.name, scope,
+        detail: row.description, ...(row.path ? { sourceIdentity: row.path } : {}),
+      })),
+      ...servers.filter(row => fits(row.id, query)).map((row) => {
+        const insert = (qualified || skillNames.has(row.id) ? '$connector:' : '$') + row.id
+        return { id: row.id, kind: 'connector' as const, label: insert, insert, scope,
+          detail: 'MCP connector · ' + (row.origin === 'host' ? 'Host' : 'Agent'), connectionGeneration: row.generation }
+      }),
+    ]
+    return uniqueChoices(choices).sort((a, b) => Number(b.id.startsWith(query)) - Number(a.id.startsWith(query)))
   }
-  if (/^plugin:/iu.test(match.query)) {
-    const query = match.query.slice(7)
-    return (await terminalPluginCatalog(host, sessionId, lifetime)).filter(plugin => fits(plugin.id, query))
-      .map(plugin => ({
-        id: plugin.id, kind: 'plugin', label: plugin.id, insert: '@plugin:' + plugin.id, scope,
-        detail: [...plugin.commands.map(name => '/' + name), ...plugin.skills.map(name => '$' + name)].join(' · '),
-      }))
+  const category = /^(file|session|plugin|agent):/iu.exec(match.query)?.[1]?.toLowerCase()
+  const query = category ? match.query.slice(category.length + 1) : match.query
+  // Saved drafts may still use the explicit new-session preset gesture.
+  if (category === 'agent') {
+    return uniqueChoices(requireHostResult(await host.remote.agentPresets.list()).presets
+      .filter(row => fits(row.id, query) || fits(row.name ?? '', query)).map(row => ({
+        id: row.id, kind: 'agent', label: row.name ?? row.id, insert: '@agent:' + row.id, scope,
+        detail: row.broken ?? 'New session with this Agent', disabled: row.broken !== undefined,
+      })))
   }
-  const category = /^(file|session|agent|connector):/iu.exec(match.query)?.[1]?.toLowerCase()
-  const query = category === undefined ? match.query : match.query.slice(category.length + 1)
-  const connectorQuery = category === 'connector'
-  const { presets } = category === undefined || category === 'agent' ? requireHostResult(await host.remote.agentPresets.list()) : { presets: [] }
-  lifetime.throwIfAborted()
-  const agents: CliCompletionItem[] = presets
-    .filter(preset => fits(preset.id, query) || fits(preset.name ?? '', query))
-    .map(preset => ({
-      id: preset.id, kind: 'agent', scope,
-      label: preset.name ?? preset.id, insert: '@agent:' + preset.id,
-      detail: preset.broken ?? 'New session with this Agent',
-      disabled: preset.broken !== undefined,
-    }))
-  if (category === 'agent') return agents
-  const { items } = requireHostResult(await host.remote.session.list({}, lifetime))
-  if (!items.some(item => item.sessionId === sessionId && item.agentAvailable)) return agents
-  const connectorFilter = query
-  const [servers, files, references] = await Promise.all([
-    category === undefined || connectorQuery ? listTerminalConnectors(host, sessionId, lifetime).then(
-      rows => ({ rows }),
-      (error: unknown) => {
-        if (connectorQuery || lifetime.aborted) throw error
-        return { rows: [] }
-      },
-    ) : { rows: [] },
-    category === undefined || category === 'file' ? host.remote.fileReferences.list(sessionId, query, lifetime) : undefined,
-    category === undefined || category === 'session' ? host.remote.sessionReferenceResolver.candidates(sessionId, query, lifetime) : undefined,
+  const [plugins, files, references] = await Promise.all([
+    !category || category === 'plugin' ? terminalPluginCatalog(host, sessionId, lifetime) : [],
+    !category || category === 'file' ? host.remote.fileReferences.list(sessionId, query, lifetime)
+      .then(requireHostResult) : [],
+    !category || category === 'session' ? host.remote.sessionReferenceResolver.candidates(sessionId, query, lifetime)
+      .then(requireHostResult) : [],
   ])
-  const resourceSeparator = connectorQuery ? connectorFilter.indexOf('/') : -1
-  let connectors: CliCompletionItem[]
-  if (resourceSeparator >= 0) {
-    const serverId = connectorFilter.slice(0, resourceSeparator)
-    const resourceQuery = connectorFilter.slice(resourceSeparator + 1)
-    const server = servers.rows.find(row => row.id === serverId)
-    connectors = server === undefined ? [] : resources.list(sessionId, server)
-      .filter(resource => fits(resource.name, resourceQuery) || fits(resource.uri, resourceQuery))
-      .map(resource => ({
-        id: JSON.stringify([server.id, resource.uri]), kind: 'connector', scope, label: resource.name,
-        insert: `@connector:${server.id}/${encodeURIComponent(resource.uri)}`, detail: 'MCP resource',
-        connectionGeneration: server.generation, connectorResource: { server: server.id, uri: resource.uri },
-      }))
-  } else {
-    connectors = servers.rows.filter(server => fits(server.id, connectorFilter)).map(server => ({
-      id: server.id, kind: 'connector', scope, label: server.id,
-      insert: '@connector:' + server.id,
-      detail: server.origin === 'host' ? 'MCP connector · Host' : 'MCP connector · Agent',
-      connectionGeneration: server.generation,
-    }))
-  }
-  return [
-    ...agents,
-    ...connectors,
-    ...(files === undefined ? [] : requireHostResult(files)).map(file => ({
-      id: file.path, kind: 'file' as const, scope, label: file.path,
-      insert: '@' + (/\s|"/u.test(file.path) ? JSON.stringify(file.path) : file.path),
-      pathKind: file.kind, detail: file.kind === 'directory' ? 'Directory' : 'File',
+  const pluginItems: CliCompletionItem[] = plugins.filter(row => fits(row.id, query)).map(row => ({
+    id: row.id, kind: 'plugin', label: row.id, insert: '@plugin:' + row.id, scope,
+    sourceIdentity: row.identity, detail: 'Plugin',
+  }))
+  return uniqueChoices([
+    ...pluginItems,
+    ...files.map(row => ({
+      id: row.path, kind: 'file' as const, label: row.path, scope, pathKind: row.kind,
+      insert: '@' + (/\s|"/u.test(row.path) ? JSON.stringify(row.path) : row.path),
+      detail: row.kind === 'directory' ? 'Directory' : 'File',
     })),
-    ...(references === undefined ? [] : requireHostResult(references)).map(ref => ({
-      id: ref.sessionId, kind: 'session' as const, scope, label: ref.displayTitle ?? ref.label,
-      insert: ref.mention, detail: 'Session',
+    ...references.filter(row => row.sessionId !== sessionId).map(row => ({
+      id: row.sessionId, kind: 'session' as const, label: row.displayTitle ?? row.label,
+      insert: row.mention, detail: 'Session', scope,
     })),
-  ]
+  ])
 }

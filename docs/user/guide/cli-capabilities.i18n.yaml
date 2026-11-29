@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/cli-capabilities.md
-cli-capabilities.md: 66db970006bce2bef9e4e5aa650df3681038e714
-cli-capabilities.zh.md: e0c2708eb07b16c3f70eefaa128646ee13582acf
+cli-capabilities.md: b614758c4003674f14c2c3fc7650fdf1b928bd1c
+cli-capabilities.zh.md: 800964a390c4e7aedbd1e992a51ff297d7ab24d0

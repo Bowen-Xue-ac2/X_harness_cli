@@ -6,6 +6,7 @@ import { requireHostResult, type TerminalHost } from './terminal-host.ts'
 
 interface PluginContribution {
   readonly id: string
+  readonly identity: string
   readonly commands: readonly string[]
   readonly skills: readonly string[]
 }
@@ -32,7 +33,10 @@ export async function terminalPluginCatalog(
         || command.definitionId?.startsWith(name + '/') === true)).map(command => command.name)
     const skillNames = skills.filter(skill => skill.path !== undefined && knownPackagePath(skill.path, bundle.name, bundle.source))
       .map(skill => skill.name)
-    return commandNames.length || skillNames.length ? [{ id: bundle.name, commands: commandNames, skills: skillNames }] : []
+    return commandNames.length || skillNames.length ? [{
+      id: bundle.name, identity: JSON.stringify([bundle.name, bundle.source, bundle.version, [...modules].sort()]),
+      commands: commandNames, skills: skillNames,
+    }] : []
   })
 }
 
@@ -53,7 +57,9 @@ export async function preparePluginReferences(
   const available = await terminalPluginCatalog(host, sessionId, signal)
   const hints = selected.map((selection) => {
     const entry = available.find(plugin => plugin.id === selection.id)
-    if (entry === undefined) throw new Error(`Plugin is no longer available in this session: ${selection.label}`)
+    if (entry === undefined || (selection.sourceIdentity !== undefined && selection.sourceIdentity !== entry.identity)) {
+      throw new Error(`Plugin is no longer available in this session: ${selection.label}. Pick its current version again.`)
+    }
     return [entry.id, ...entry.commands.map(command => '/' + command), ...entry.skills.map(skill => '$' + skill)].join(' · ')
   })
   return text + '\n\nSelected plugin contributions in this session:\n' + hints.join('\n')

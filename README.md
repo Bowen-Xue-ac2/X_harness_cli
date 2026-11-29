@@ -32,11 +32,14 @@ The examples below use `dsh` for the installed entry point. From a source checko
 | --- | --- |
 | Work in a specific folder | Run `dsh` from a registered project, or use `dsh --choose`. In chat, use `/workspace` to switch projects and `/cd` to change the tool working directory. |
 | Continue after closing the terminal | Run `dsh --resume` in the same project to reopen the session and restore its unsent text. Use `/sessions` to select a saved conversation and `/jobs` to check its background work. |
-| Open a command or add context | Type `/` for common commands, `@` for files, sessions, agents, connectors, and plugins, or `$` for skills. Each menu opens as soon as you type the symbol. |
+| Open a command or add context | Type `/` for commands, `@` for files, folders, sessions and plugins, or `$` for skills and MCP connectors. `/status` shows the DeepSeek account balance. Each menu opens as soon as you type the symbol. |
 | Follow live progress | Press **Ctrl+T** while the agent runs. New activity moves earlier rows up. Scrolling back pauses the view, and **End** resumes following. Press **Ctrl+O** to expand tool output and **Esc** to return to chat. |
 | Steer an active turn | Use `/steer <instruction>` to send an instruction for the agent’s next step. Use `/ps` to check running jobs and shells. |
 | See what the agent did | Open `/activity` for tool calls and timing, `/agents` for delegated work, or `/diff` for the Host’s latest change summary. Set the session’s permissions with `/permission`. |
 | Keep a shell running | Open `/terminal new`, choose a shell, and type `~.` to return to chat. Reconnect later with `/terminal`. |
+| Remember a project convention | Enter `/memory save procedure verification = pnpm test`. In a later chat, use `/memory why run tests` to see why the command was recalled. |
+| Check what actually passed | Open `/evidence` for commands, exit codes and subsequent edits. Use `/activity find <call-id> <text>` to find the original tool output. |
+| Automate a verified run | Run `dsh --profile headless --json --evidence "run the tests"` for a machine-readable report. Large MCP catalogs load tool definitions on demand in headless mode. |
 
 Try typing `@`, selecting `README.md`, and asking **“Explain the startup steps and point out which commands write to disk.”** The input menu stays scoped to the active workspace and agent. Open `/help` in chat for more commands.
 

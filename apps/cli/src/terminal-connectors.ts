@@ -1,5 +1,6 @@
 /** Terminal operations for the official MCP manager. @module @deepseek-ai/dsh/terminal-connectors */
 import { readFile } from 'node:fs/promises'
+import { matchToolSchemas } from '@deepseek-ai/dsh-tools'
 import { resolve } from 'node:path'
 import type { CliCompletionItem, InteractiveIo } from '@deepseek-ai/dsh-cli-ui'
 import { MCP_SERVER_NAME, type TerminalConnector } from './terminal-connector-remote.ts'
@@ -41,7 +42,9 @@ export async function prepareConnectorPrompt(
   host: TerminalHost, sessionId: string, text: string, selections: readonly CliCompletionItem[],
   resources: TerminalMcpResources, signal: AbortSignal,
 ): Promise<string> {
-  const mentions = new Set([...text.matchAll(/(?:^|\s)(@connector:[^\s]+)(?=\s|$)/gu)].map(match => match[1]))
+  const words = text.split(/\s+/u)
+  const tokens = new Set(selections.filter(item => item.kind === 'connector').map(item => item.insert))
+  const mentions = new Set(words.filter(word => word.startsWith('$connector:') || tokens.has(word)))
   if (mentions.size === 0) return text
   const selected = selections.filter(item => item.kind === 'connector' && mentions.has(item.insert))
   if (selected.length !== mentions.size) throw new Error('Pick the MCP connector from completion before sending.')
@@ -52,6 +55,13 @@ export async function prepareConnectorPrompt(
     if (server === undefined) throw new Error(`MCP connector ${serverId} changed or is unavailable. Pick it again.`)
     const uri = item.connectorResource?.uri
     if (uri === undefined) {
+      if (server.descriptions) {
+        const matches = matchToolSchemas(text.replaceAll(item.insert, ''), server.descriptions.map(d => ({
+          name: d.name, description: d.description, parameters: { keywords: d.keywords },
+        })))
+        return 'Selected MCP provider ' + server.id + (matches.length
+          ? '. Matching operations: ' + matches.map(tool => tool.name).join(', ') : '. No matching operation in its current catalog.')
+      }
       return server.tools.length === 0
         ? `Use the native MCP resource tools with server ${JSON.stringify(server.id)} when needed.`
         : `Use the tools from the selected MCP connector when needed: ${server.id} (${server.tools.join(', ')}).`
@@ -61,7 +71,7 @@ export async function prepareConnectorPrompt(
     }
     return `Use read_mcp_resource for the selected MCP resource with server ${JSON.stringify(server.id)} and URI ${JSON.stringify(uri)}.`
   })
-  const request = text.replace(/(^|\s)@connector:[^\s]+(?=\s|$)/gu, '$1').trim()
+  const request = text.replace(/\S+/gu, word => mentions.has(word) ? '' : word).trim()
   if (request === '') throw new Error('Add a message for the selected MCP connector.')
   return `${request}\n\n${choices.join('\n')}`
 }

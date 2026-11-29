@@ -53,8 +53,8 @@ Type a message and press **Enter** to send it to the Agent. Messages and tool st
 Type `/`, `@`, or `$` to open its menu immediately. Use **↑/↓** to move and **Esc** to close the menu and keep the draft. Clear and retype the trigger to reopen the menu.
 
 - **`/`** opens common terminal commands such as `/session`, `/usage`, `/status`, and `/ps`. Type a prefix to find more. Press **Enter** to run the command or **Tab** to fill it in and add arguments.
-- **`@`** opens Files, Sessions, Agents, Connectors, and Plugins. Pick a category with **Enter** or **Tab**, then pick an item or type to filter. You can also type a prefix directly, such as `@file:` or `@connector:`.
-- **`$`** opens the current Agent's Skill menu. Pick **Browse skills** to open the catalog, or type part of a skill name. Pick a skill, add your task, and then send the message.
+- **`@`** lists workspace files and folders, saved conversations, and enabled plugins with contributions. Type a name to filter and press **Enter** or **Tab** to insert a reference.
+- **`$`** lists skills and connected MCP servers directly. Select `$name` anywhere in a message, then send your task. If a skill and a server share a name, the server appears as `$connector:name`.
 
 The status line shows when the model is thinking, responding, or running tools. Press **Ctrl+T** during or after a turn to open the live transcript. While it shows **Following**, new activity moves older rows up automatically. Use **↑** / **↓**, **PgUp** / **PgDn**, or the mouse wheel to browse earlier rows. The transcript shows **Paused** while you browse. Press **End** to jump back to the latest activity and follow it again.
 
@@ -62,7 +62,7 @@ Tool entries show their status, available description and timing, and the first 
 
 Type `@agent:` to find configured Agent presets. Select a preset, add your request, and review the work directory and permission before sending. The request starts in a new session, and you can return to the original conversation with `/sessions`.
 
-Type `@connector:` to find connected MCP servers available to this Agent. Select a connector and send your request to let the Agent use its tools with the current permissions. Use `/mcp resources <server>` to discover resources, then type `@connector:<server>/` to select a result in this session. If the connection changes, select the connector or list its resources again.
+Type `$connector:` to find connected MCP servers available to this Agent. Select a connector and send your request to let the Agent use its tools with the current permissions. Use `/mcp resources <server>` to discover resources, then type `$connector:<server>/` to select a result in this session. If the connection changes, select the connector or list its resources again.
 
 | Command | Effect |
 | --- | --- |
@@ -70,7 +70,7 @@ Type `@connector:` to find connected MCP servers available to this Agent. Select
 | `/help` | Show help |
 | `/session [query]` | Pick a saved conversation from this workspace |
 | `/usage` | Show session tokens, cache use, and timing |
-| `/status` | Show workspace, directory, Agent, permissions, and the last model used |
+| `/status` | Show workspace, directory, Agent, permissions, last model and the official DeepSeek account balance by currency. If the account lookup fails, the status includes the reason. |
 | `/ps` | List this session's running jobs and persistent shells |
 | `/steer <instruction>` | Add plain text for the Agent's next step during active work |
 | `/cancel` | Cancel the active turn. The rc.5 Host keeps pending messages and resumes them when the session receives a new message |

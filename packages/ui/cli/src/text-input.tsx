@@ -245,7 +245,7 @@ export function CliTextInput({
     if (edit.submit !== undefined && completion?.initial !== undefined && dismissed !== liveKey) {
       const cursor = edit.value === undefined ? offsetRef.current : edit.offset ?? offsetRef.current
       const pending = findTrigger(valueRef.current, cursor)
-      if (pending && /^(?:[/@$]|\$all:|@(?:file|session|agent|connector|plugin):)$/iu.test(pending.trigger + pending.query)) {
+      if (pending && /^(?:[/@$]|\$connector:|@(?:file|session|agent|plugin):)$/iu.test(pending.trigger + pending.query)) {
         offsetRef.current = cursor
         setOffset(cursor)
         return

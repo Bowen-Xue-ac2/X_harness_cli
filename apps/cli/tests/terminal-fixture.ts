@@ -6,6 +6,7 @@ export async function terminalFixtureEnv(home: string, endpoint: string, key: st
   const runtimeHome = join(home, 'ds-cli-host-0.2')
   await mkdir(runtimeHome, { recursive: true })
   await writeFile(join(runtimeHome, 'cordis.patch.yml'), JSON.stringify([
+    { id: 'llm-deepseek', config: { baseURL: endpoint } },
     {
       id: 'llm-pi-ai',
       config: {

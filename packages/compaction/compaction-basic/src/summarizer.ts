@@ -43,7 +43,7 @@ const COMPACTION_INSTRUCTION = [
   '- [exact path: why it matters, key changes or snippets]',
   '',
   '## Errors and Fixes',
-  '- [error: how it was resolved, plus any related user feedback]',
+  '- [failing command or test, exact file and line, attempts and observed exit status, and any original log path or result reference; distinguish resolved errors from open hypotheses]',
   '',
   '## Pending Jobs',
   '- [explicitly requested work not yet completed]',

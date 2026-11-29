@@ -13,6 +13,7 @@ export interface TerminalActivityItem {
   readonly arguments?: string
   readonly summary?: string
   readonly output?: string
+  readonly resultSeq?: number
   readonly startedAt?: number
   readonly durationMs?: number
   readonly diagnostic?: string
@@ -22,12 +23,16 @@ function object(value: unknown): Readonly<Record<string, unknown>> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-function boundedText(value: string): string {
-  const clean = stripVTControlCharacters(value)
+function safeText(value: string): string {
+  return stripVTControlCharacters(value)
     .replace(/[\p{Cc}\p{Cf}]/gu, character => character === '\n' || character === '\t' ? character : '')
     .replace(/("(?:api[-_]?key|token|secret|password|authorization)"\s*:\s*)"(?:[^"\\]|\\.)*"/giu, '$1"[redacted]"')
     .replace(/\bBearer\s+\S+/giu, 'Bearer [redacted]')
-  return clean.length > 6_000 ? clean.slice(0, 6_000) + '\n[output truncated]' : clean
+}
+
+function boundedText(value: string): string {
+  const clean = safeText(value)
+  return clean.length > 6_000 ? clean.slice(0, 6_000) + '\n[output truncated · use /activity find <call-id> <text>]' : clean
 }
 
 function resultText(value: unknown): string {
@@ -36,6 +41,22 @@ function resultText(value: unknown): string {
     const block = object(entry)
     return block.type === 'text' && typeof block.text === 'string' ? block.text : ''
   }).filter(Boolean).join('\n'))
+}
+
+/** Resolve a bounded excerpt from the original result fetched from this session's journal. */
+export function findActivityText(event: TerminalSessionEvent, needle: string): string {
+  if (event.type !== 'tool/result' || !needle.trim()) return 'No matching result text.'
+  const content = object(object(event.data).message).content
+  const blocks = Array.isArray(content) ? content.map(object) : []
+  for (const block of blocks) {
+    if (block.type !== 'text' || typeof block.text !== 'string') continue
+    const clean = safeText(block.text)
+    const index = clean.toLowerCase().indexOf(needle.toLowerCase())
+    if (index === -1) continue
+    const line = clean.slice(0, index).split('\n').length
+    return 'Result #' + event.seq + ' · output line ' + line + '\n' + clean.slice(Math.max(0, index - 180), index + 520)
+  }
+  return 'No matching result text.'
 }
 
 function toolSummary(value: string): string | undefined {
@@ -88,7 +109,7 @@ export function applyTerminalActivity(
     const name = typeof source.toolName === 'string' ? source.toolName : 'Tool'
     item = {
       ...earlier, key, callId, turn: data.turn, step: data.step, name: earlier?.name ?? name, state,
-      output: resultText(result.content), ...(reason === undefined ? {} : { diagnostic: reason }),
+      output: resultText(result.content), resultSeq: event.seq, ...(reason === undefined ? {} : { diagnostic: reason }),
       ...(durationMs === undefined ? {} : { durationMs }),
     }
   }

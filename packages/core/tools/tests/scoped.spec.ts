@@ -117,6 +117,31 @@ describe('scoped tool registration', () => {
   })
 })
 
+it('discovers only live connector schemas in the requesting scope and enforces changes at dispatch', async () => {
+  const ctx = await mount()
+  const a = await mintAgentScope(ctx, 'a')
+  const b = await mintAgentScope(ctx, 'b')
+  const target = 'mcp__tickets__ticket_status'
+  for (let index = 0; index < 100; index++) ctx.tools.register(tool(index === 42 ? target : 'mcp__tickets__sample_' + index))
+  const assemble = async (agent: Agent) => (await ctx.systemPrompt.assemble({ scope: agent })).tools
+  const initial = await assemble(a.key)
+  expect(initial.map(t => t.name)).toEqual(['tool_search'])
+  expect(initial[0]?.description).toContain('tickets')
+  async function search(query: string) {
+    const result = await ctx.tools.execute({ signal: testToolSignal, callId: CallId('search'), name: 'tool_search', arguments: { query }, agent: a.key })
+    return result.content[0]?.type === 'text' ? result.content[0].text : ''
+  }
+  expect(await search('不可匹配的紫水晶')).toContain('No matching')
+  expect(JSON.parse(await search('工单状态'))[0].name).toBe(target)
+  expect((await assemble(a.key)).map(t => t.name)).toContain(target)
+  expect((await assemble(b.key)).map(t => t.name)).not.toContain(target)
+  expect(await run(ctx, target, a.key)).toBe('ran:' + target)
+  a.scope.ctx.tools.restrict({ deny:[target] })
+  expect((await assemble(a.key)).map(t => t.name)).not.toContain(target)
+  expect(await run(ctx,target,a.key)).not.toBe('ran:' + target)
+  await ctx.fiber.dispose()
+})
+
 describe('restrict()', () => {
   it('masks global tools, merges scope-local tools afterward, and keeps assembly with execution', async () => {
     const ctx = await mount()

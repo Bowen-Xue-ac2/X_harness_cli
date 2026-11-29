@@ -320,6 +320,9 @@ export function apply(ctx: Context, config: Config = {}): void {
           },
         ],
       },
+      presentationMeta: (_args, value) => value.kind === 'foreground'
+        ? { processExit: { code: value.exitCode, aborted: value.aborted, timedOut: value.timedOut } }
+        : null,
       render: (_args, value) => [{
         type: 'text',
         text: value.kind === 'background'
