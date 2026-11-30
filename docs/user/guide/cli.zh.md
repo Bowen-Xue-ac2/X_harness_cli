@@ -107,15 +107,15 @@ agent 运行中按 **Ctrl+C** 取消当前回合；在提示符下按则退出�
 
 ## 配置交互式 Host
 
-`/exit` 断开当前终端。共享 Host 保留会话和可继续运行的后台工作。用 `dsh host status` 查状态，`dsh host open --session <id>` 在浏览器打开指定会话，`dsh host stop` 显式停机。使用不同的 `--patch` 组合前，先停止当前 Host。
+普通 `dsh` 启动由当前终端管理的 Host。`/exit` 停止 Host 和正在执行的任务。用 `dsh --resume <id>` 重开已保存的会话。每个 `DSH_HOME` 同时由一个 Host 使用。需要并行启动另一个独立终端时，使用不同的 `DSH_HOME`。
 
-Host 中断并报告过期状态时，等记录中的两个进程退出后运行 `dsh host recover` 清理启动记录，再用 `dsh --resume <id>` 重开已保存的会话。
+需要关窗后任务继续、多个终端接入同一 Host，或使用 `/browser` 时，用 `dsh --shared-host`。`dsh host restart` 重启共享 Host 并等待就绪，脚本可用 `dsh host restart --yes`。重启会结束正在执行的任务，并沿用记录中的工作目录和覆盖配置。`dsh host status`、`stop`、`open --session <id>` 和 `recover` 均针对共享 Host。`recover` 可在记录的两个进程退出后清理 `ready` 状态。
 
 交互式 Host 在 `$DSH_HOME/ds-cli-host-0.2` 读取配置，并保存工作区和会话。模型密钥也可以从启动终端继承的环境变量中读取。指定 `--resume` 会话 ID 时，从该 Host 恢复会话。
 
 重开会话会把未发送文本恢复到输入框。重开后重新选择连接器和插件引用，让当前 Host 解析它们。详览会显示已提交的压缩摘要。
 
-在另一终端运行 `dsh session history <id>` 查看最近保存的记录，或用 `dsh session events <id>` 以 JSON Lines 跟踪同一会话。运行 `dsh session steer <id> "<指令>"` 向当前回合的下一步发送纯文本。Ctrl+C 关闭事件读取器，原终端会话继续运行。
+退出普通终端后，可用 `dsh session history <id>` 查看保存的消息。共享 Host 运行期间也可在另一终端查看历史。用 `dsh --shared-host` 启动后，可用 `dsh session events <id>` 以 JSON Lines 跟踪会话，用 `dsh session steer <id> "<指令>"` 调整当前回合。Ctrl+C 停止读取事件。
 
 <a id="use-a-custom-model-provider"></a>
 

@@ -11,6 +11,8 @@ interface HostIdentity {
   readonly supervisorPid: number
   readonly runtime: string
   readonly patches: readonly string[]
+  readonly cwd?: string
+  readonly ownership?: 'sqlite'
 }
 
 /** The supervisor writes starting state before launching the Host and seals credentials before publishing readiness. */
@@ -52,9 +54,12 @@ export async function readTerminalHostState(path: string): Promise<TerminalHostS
   let parsed: unknown
   try { parsed = JSON.parse(data) } catch { throw new Error('Invalid terminal Host state') }
   if (parsed === null || typeof parsed !== 'object') throw new Error('Invalid terminal Host state')
+  const ownership = (parsed as { ownership?: unknown }).ownership
   const state = parsed as Partial<TerminalHostState>
   if (state.version !== 1 || typeof state.generation !== 'string' || !/^[a-f\d-]{36}$/u.test(state.generation)
     || !validPid(state.supervisorPid) || typeof state.runtime !== 'string'
+    || (state.cwd !== undefined && typeof state.cwd !== 'string')
+    || (ownership !== undefined && ownership !== 'sqlite')
     || !Array.isArray(state.patches) || !state.patches.every(file => typeof file === 'string')) {
     throw new Error('Invalid terminal Host state')
   }

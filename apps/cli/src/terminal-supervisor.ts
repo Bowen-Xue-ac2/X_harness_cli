@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import {
   openTerminalHostCredentials, prepareTerminalHostDirectory, processExists, publishTerminalHostState,
   readTerminalHostState, sealTerminalHostCredentials, terminalHostPaths, terminalHostProof, verifyTerminalSupervisor,
+  type TerminalReadyState,
 } from './terminal-host-state.ts'
 import {
   connectTerminalHost, requireHostResult, runtimeManifest, startTerminalHostProcess, type OpenTerminalHostOptions, type TerminalHost,
@@ -42,7 +43,7 @@ export async function serveTerminalHost(request: LaunchRequest): Promise<void> {
     throw error
   }
   const endpoint = { version: 1, generation: randomUUID(), supervisorPid: process.pid,
-    runtime: request.runtime, patches: request.patches } as const
+    runtime: request.runtime, patches: request.patches, cwd: request.cwd, ownership: 'sqlite' } as const
   const controlToken = randomBytes(32).toString('base64url')
   const expected = Buffer.from('Bearer ' + controlToken)
   const stopping = Promise.withResolvers<void>()
@@ -117,7 +118,7 @@ export async function serveTerminalHost(request: LaunchRequest): Promise<void> {
     if (request.runtime !== await runtimeManifest(process.env)) throw new Error('The pinned runtime changed during startup')
     host = await startTerminalHostProcess({
       cwd: request.cwd, patchFiles: request.patches, signal: controller.signal,
-    }, true)
+    })
     launchUrl = await host.ready
     await new Promise<void>((done, fail) => {
       control.once('error', fail)
@@ -197,38 +198,66 @@ export async function ensureTerminalHost(options: OpenTerminalHostOptions): Prom
   throw new Error('Timed out waiting for the terminal Host supervisor')
 }
 
-async function recoverTerminalHost(paths: ReturnType<typeof terminalHostPaths>): Promise<void> {
+async function recoverTerminalHost(paths: ReturnType<typeof terminalHostPaths>, expected?: string): Promise<void> {
   await prepareTerminalHostDirectory(paths.directory)
   const lock = await open(paths.recovery, 'wx', 0o600)
   try {
     const state = await readTerminalHostState(paths.state)
     if (state === undefined && !await exists(paths.lease)) {
-      console.log(JSON.stringify({ status: 'stopped' }))
+      if (expected === undefined) console.log(JSON.stringify({ status: 'stopped' }))
       return
     }
-    if (state?.phase !== 'ready' || processExists(state.supervisorPid) || processExists(state.pid)) {
+    if (state?.phase !== 'ready' || (expected !== undefined && state.generation !== expected)
+      || processExists(state.supervisorPid) || processExists(state.pid)) {
       throw new Error('Recovery requires a recorded Host generation with both processes exited. Inspect dsh host status.')
     }
     await rm(paths.state, { force: true })
     await rm(paths.lease, { force: true })
-    console.log(JSON.stringify({ status: 'recovered', generation: state.generation }))
+    if (expected === undefined) console.log(JSON.stringify({ status: 'recovered', generation: state.generation }))
   } finally {
     await lock.close()
     await rm(paths.recovery, { force: true })
   }
 }
 
-/** Print status, recover dead launch state, or send an authenticated stop request.
+/** Inspect, stop, restart or recover the optional shared Host.
  * @param action - local Host lifecycle command.
  * @param confirmed - true only when the caller used --yes.
  * @param env - caller environment and profile selection.
  */
 export async function runTerminalHostCommand(
-  action: 'status' | 'stop' | 'recover', confirmed: boolean, env: NodeJS.ProcessEnv = process.env,
+  action: 'status' | 'stop' | 'recover' | 'restart', confirmed: boolean, env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const paths = terminalHostPaths(env)
   if (action === 'recover') return recoverTerminalHost(paths)
   const state = await readTerminalHostState(paths.state)
+  if (action === 'restart') {
+    if (state?.phase === 'starting' || (state === undefined && await exists(paths.lease))) {
+      throw new Error('The shared Host startup is unresolved. Inspect dsh host status.')
+    }
+    await runtimeManifest(env)
+    if (state?.phase === 'ready') {
+      if (!await confirmHostAction('restart', state.generation, confirmed)) return
+      if (!processExists(state.supervisorPid) && !processExists(state.pid)) {
+        await recoverTerminalHost(paths, state.generation)
+      } else {
+        const signal = AbortSignal.timeout(10_000)
+        const { controlToken } = await openTerminalHostCredentials(state.credentials, signal)
+        await stopSharedTerminalHost(paths, state, controlToken)
+      }
+    }
+    const host = await ensureTerminalHost({
+      cwd: state?.cwd ?? process.cwd(), patchFiles: state?.patches ?? [], env, signal: AbortSignal.timeout(70_000),
+    })
+    try {
+      const replacement = await readTerminalHostState(paths.state)
+      if (replacement?.phase !== 'ready' || replacement.generation === state?.generation) {
+        throw new Error('The shared Host restart did not publish a new ready generation.')
+      }
+      console.log(JSON.stringify({ status: 'ready', generation: replacement.generation, pid: replacement.pid }))
+    } finally { await host.detach() }
+    return
+  }
   if (state === undefined) {
     console.log(JSON.stringify({ status: await exists(paths.lease) ? 'waiting-for-state' : 'stopped' }))
     return
@@ -245,20 +274,30 @@ export async function runTerminalHostCommand(
     if (action === 'stop' && (!live || state.phase !== 'ready')) process.exitCode = 1
     return
   }
-  if (!confirmed) {
-    if (!process.stdin.isTTY) throw new Error('Use dsh host stop --yes to confirm a noninteractive stop.')
-    const reader = createInterface({ input: process.stdin, output: process.stderr })
-    try {
-      if ((await reader.question(`Stop terminal Host ${state.generation}? [y/N] `)).toLowerCase() !== 'y') return
-    } finally { reader.close() }
-  }
+  if (!await confirmHostAction('stop', state.generation, confirmed)) return
   if (credentials === undefined) throw new Error('The terminal Host supervisor has no authenticated state')
+  await stopSharedTerminalHost(paths, state, credentials.controlToken)
+  console.log(JSON.stringify({ status: 'stopped', generation: state.generation }))
+}
+
+async function confirmHostAction(action: 'stop' | 'restart', generation: string, confirmed: boolean): Promise<boolean> {
+  if (confirmed) return true
+  if (!process.stdin.isTTY) throw new Error(`Use dsh host ${action} --yes to confirm a noninteractive ${action}.`)
+  const reader = createInterface({ input: process.stdin, output: process.stderr })
+  try {
+    return (await reader.question(`Confirm ${action} of shared Host ${generation}? [y/N] `)).trim().toLowerCase() === 'y'
+  } finally { reader.close() }
+}
+
+async function stopSharedTerminalHost(
+  paths: ReturnType<typeof terminalHostPaths>, state: TerminalReadyState, controlToken: string,
+): Promise<void> {
   const signal = AbortSignal.timeout(25_000)
-  if (!await verifyTerminalSupervisor(state, credentials.controlToken, signal)) {
+  if (!await verifyTerminalSupervisor(state, controlToken, signal)) {
     throw new Error('The terminal Host supervisor changed before stopping')
   }
   const response = await fetch(`http://127.0.0.1:${state.controlPort}/stop/${state.generation}`, {
-    method: 'POST', headers: { authorization: 'Bearer ' + credentials.controlToken }, redirect: 'error', signal,
+    method: 'POST', headers: { authorization: 'Bearer ' + controlToken }, redirect: 'error', signal,
   })
   await response.body?.cancel()
   if (response.status !== 202) throw new Error('The supervisor refused the stop request for this generation')
@@ -267,5 +306,4 @@ export async function runTerminalHostCommand(
     if (current === undefined ? !await exists(paths.lease) : current.generation !== state.generation) break
     await delay(100, undefined, { signal })
   }
-  console.log(JSON.stringify({ status: 'stopped', generation: state.generation }))
 }

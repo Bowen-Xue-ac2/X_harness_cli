@@ -78,6 +78,7 @@ interface TerminalFlags {
   permission?: string
   resume?: string | true
   foregroundHost?: boolean
+  sharedHost?: boolean
 }
 
 function parseTerminalFlags(args: readonly string[]): TerminalFlags | undefined {
@@ -89,7 +90,8 @@ function parseTerminalFlags(args: readonly string[]): TerminalFlags | undefined 
     .option('-m, --mode <preset>', 'primary Agent preset')
     .option('--permission <preset>', 'permission preset for this session')
     .option('--resume [session]', 'resume the latest or a named session')
-    .option('--foreground-host', 'start an isolated Host that ends with the terminal')
+    .option('--shared-host', 'use a Host that stays running after the terminal exits')
+    .option('--foreground-host', 'explicitly use a Host that ends with the terminal')
     .option('--verbose', 'show additional diagnostics when the Host reports an error')
     .addHelpText('after', '\nExamples:\n  dsh cli --resume               resume the latest session in the workspace\n  dsh cli --mode code            start with the code Agent preset\n')
     .exitOverride()
@@ -500,6 +502,7 @@ export async function runTerminal(args: readonly string[], patches: readonly str
   const flags = parseTerminalFlags(args)
   if (flags === undefined) return
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Workspace selection requires an interactive terminal')
+  if (flags.foregroundHost && flags.sharedHost) throw new Error('Choose either --foreground-host or --shared-host')
   const cwd = await directory(flags.cwd ?? callerCwd, callerCwd)
   const intent: TerminalStartIntent = {
     cwd, choose: flags.choose === true, explicitCwd: flags.cwd !== undefined,
@@ -508,6 +511,9 @@ export async function runTerminal(args: readonly string[], patches: readonly str
   }
   const controller = new AbortController()
   const view = createView()
+  const interrupt = (): void => { controller.abort() }
+  process.once('SIGINT', interrupt)
+  process.once('SIGTERM', interrupt)
   let current: TerminalActiveSession | undefined
   let host: TerminalHost | undefined
   let follow: AbortController | undefined
@@ -553,7 +559,7 @@ export async function runTerminal(args: readonly string[], patches: readonly str
     onCyclePermission() { void openPermissions?.().catch(error => view.notice(message(error))) },
   })
   try {
-    const open = flags.foregroundHost === true ? openTerminalHost : ensureTerminalHost
+    const open = flags.sharedHost === true ? ensureTerminalHost : openTerminalHost
     const activeHost = await open({ cwd: callerCwd, signal: controller.signal, patchFiles: patches })
     host = activeHost
     activeHost.signal.addEventListener('abort', () => io.dispose(), { once: true })
@@ -987,7 +993,7 @@ export async function runTerminal(args: readonly string[], patches: readonly str
             view.notice(await runTerminalWorktree(activeHost, io, session, await projection(session.sessionId), arg ?? ''))
             break
           case '/browser':
-            if (flags.foregroundHost) throw new Error('Browser handoff requires the shared Host. Restart dsh without --foreground-host.')
+            if (!flags.sharedHost) throw new Error('Browser handoff requires dsh --shared-host.')
             await openTerminalBrowser(await requestTerminalBrowser(session.sessionId))
             view.notice(`Opened browser handoff for ${session.sessionId}`)
             break
@@ -1230,6 +1236,8 @@ export async function runTerminal(args: readonly string[], patches: readonly str
   } catch (error) {
     if (!controller.signal.aborted) throw error
   } finally {
+    process.removeListener('SIGINT', interrupt)
+    process.removeListener('SIGTERM', interrupt)
     follow?.abort()
     io.dispose()
     detachApprovals?.()

@@ -3,7 +3,7 @@
  * @module @deepseek-ai/dsh/terminal-host
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { open, readFile, realpath, rm } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -14,7 +14,7 @@ import { terminalConnectorRemote, type TerminalConnector } from './terminal-conn
 import type { TerminalPluginsRemote } from './terminal-plugin-remote.ts'
 import type { TerminalAutomationRemote } from './terminal-automation-remote.ts'
 import type { TerminalForgeRemote } from './terminal-worktrees.ts'
-import { prepareTerminalHostDirectory, terminalHostPaths } from './terminal-host-state.ts'
+import { prepareTerminalHostDirectory, processExists, readTerminalHostState, terminalHostPaths } from './terminal-host-state.ts'
 import type { TerminalAgentPreset } from './terminal-start.ts'
 import type { TerminalCommandDescriptor, TerminalSkillDescriptor } from './terminal-commands.ts'
 
@@ -491,6 +491,10 @@ function startupUrl(child: ChildProcess, signal: AbortSignal): Promise<URL> {
   const stdout = createInterface({ input: child.stdout, crlfDelay: Infinity })
   return waitUntilAbortable(new Promise<URL>((resolveUrl, rejectUrl) => {
     stdout.on('line', (line) => {
+      if (line === 'dsh terminal host: profile busy') {
+        rejectUrl(new Error('Another Host owns this DSH profile. Close that terminal or use a different DSH_HOME.'))
+        return
+      }
       const match = /^dsh web: (http:\/\/127\.0\.0\.1:\d+\/[^\s]*)\s*$/u.exec(line)
       if (match?.[1] === undefined) return
       const url = new URL(match[1])
@@ -567,10 +571,9 @@ export interface TerminalHostProcess {
 
 /** Start the official Host process with detached stdin and drained diagnostics.
  * @param options - working directory, lifetime and overlays.
- * @param supervised - use a private Node IPC channel for graceful supervisor stop.
  * @returns the process and its owned lifecycle.
  */
-export async function startTerminalHostProcess(options: OpenTerminalHostOptions, supervised = false): Promise<TerminalHostProcess> {
+export async function startTerminalHostProcess(options: OpenTerminalHostOptions): Promise<TerminalHostProcess> {
   options.signal.throwIfAborted()
   const callerEnv = options.env ?? process.env
   const manifestPath = await runtimeManifest(callerEnv)
@@ -580,16 +583,19 @@ export async function startTerminalHostProcess(options: OpenTerminalHostOptions,
   const life = new AbortController()
   const signal = AbortSignal.any([options.signal, life.signal])
   signal.throwIfAborted()
+  const paths = terminalHostPaths(callerEnv)
+  await prepareTerminalHostDirectory(paths.directory)
+  signal.throwIfAborted()
   const child = spawn(process.execPath, [
-    ...(supervised ? ['--import', new URL('./terminal-host-stop-hook.js', import.meta.url).href] : []),
+    '--disable-warning=ExperimentalWarning', '--import', new URL('./terminal-host-stop-hook.js', import.meta.url).href,
     resolve(dirname(manifestPath), manifest.bin.dsh),
     'web',
     '--patch', fileURLToPath(new URL('../config/terminal-host.patch.yml', import.meta.url)),
     ...(options.patchFiles ?? []).flatMap(file => ['--patch', resolve(cwd, file)]),
     '--host', '127.0.0.1', '--port', '0', '--no-open',
   ], {
-    cwd, env: { ...callerEnv, DSH_HOME: terminalHostPaths(callerEnv).home },
-    stdio: ['ignore', 'pipe', 'pipe', ...(supervised ? ['ipc' as const] : [])], windowsHide: true,
+    cwd, env: { ...callerEnv, DSH_HOME: paths.home },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
   })
   // Drain the server's own diagnostics without exposing its launch token.
   child.stderr?.resume()
@@ -613,7 +619,7 @@ export async function startTerminalHostProcess(options: OpenTerminalHostOptions,
     stop() {
       stopping ??= (async () => {
         if (child.exitCode !== null || child.signalCode !== null) { await exited; return }
-        if (!supervised || !child.connected) { child.kill(); await exited; return }
+        if (!child.connected) { child.kill(); await exited; return }
         const deadline = setTimeout(() => child.kill(), 10_000)
         deadline.unref()
         try {
@@ -775,30 +781,21 @@ export async function connectTerminalHost(options: OpenTerminalHostOptions, url:
  */
 export async function openTerminalHost(options: OpenTerminalHostOptions): Promise<TerminalHost> {
   const paths = terminalHostPaths(options.env ?? process.env)
-  await prepareTerminalHostDirectory(paths.directory)
-  try {
-    const lease = await open(paths.lease, 'wx', 0o600)
-    await lease.close()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new Error('Another terminal Host owns this profile. Choose a separate DSH_HOME for a foreground run.')
-    }
+  // A supervisor launched by an older binary does not participate in the native profile lock.
+  const legacy = await readTerminalHostState(paths.state).catch((error: unknown) => {
+    if (error instanceof Error && error.message === 'Invalid terminal Host state') return undefined
     throw error
+  })
+  if (legacy !== undefined && legacy.ownership === undefined && processExists(legacy.supervisorPid)
+    && (legacy.phase === 'starting' || processExists(legacy.pid))) {
+    throw new Error('An older shared Host is still running. Close it with dsh host stop or attach with --shared-host.')
   }
-  let processHandle: TerminalHostProcess | undefined
-  let stopping: Promise<void> | undefined
-  const stop = (): Promise<void> => {
-    stopping ??= (async () => {
-      try { await processHandle?.stop() } finally { await rm(paths.lease, { force: true }) }
-    })()
-    return stopping
-  }
+  const owned = await startTerminalHostProcess(options)
   try {
-    processHandle = await startTerminalHostProcess(options)
-    const peer = await connectTerminalHost({ ...options, signal: processHandle.signal }, await processHandle.ready)
-    return { ...peer, async dispose() { try { await peer.detach() } finally { await stop() } } }
+    const peer = await connectTerminalHost({ ...options, signal: owned.signal }, await owned.ready)
+    return { ...peer, async dispose() { try { await peer.detach() } finally { await owned.stop() } } }
   } catch (error) {
-    await stop()
+    await owned.stop()
     throw error
   }
 }

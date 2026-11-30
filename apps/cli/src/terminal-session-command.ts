@@ -1,9 +1,9 @@
-/** Programmatic access to a saved terminal Session on the shared Host. @module @deepseek-ai/dsh/terminal-session-command */
+/** Programmatic access to saved history and active shared sessions. @module @deepseek-ai/dsh/terminal-session-command */
 import { randomUUID } from 'node:crypto'
 import type { DshInvocation } from './args.ts'
-import { requireHostResult, type TerminalHost } from './terminal-host.ts'
+import { connectTerminalHost, openTerminalHost, requireHostResult, type TerminalHost } from './terminal-host.ts'
 import { loadTerminalSession } from './terminal-sessions.ts'
-import { ensureTerminalHost } from './terminal-supervisor.ts'
+import { openTerminalHostCredentials, processExists, readTerminalHostState, terminalHostPaths, verifyTerminalSupervisor } from './terminal-host-state.ts'
 
 async function writeRecord(value: unknown): Promise<void> {
   await new Promise<void>((resolve, reject) => {
@@ -23,7 +23,20 @@ export async function runTerminalSessionCommand(invocation: Extract<DshInvocatio
   let host: TerminalHost | undefined
   try {
     const { signal } = controller
-    host = await ensureTerminalHost({ cwd: process.cwd(), signal })
+    const options = { cwd: process.cwd(), signal }
+    const state = await readTerminalHostState(terminalHostPaths(process.env).state).catch((error: unknown) => {
+      if (error instanceof Error && error.message === 'Invalid terminal Host state') return undefined
+      throw error
+    })
+    if (state?.phase === 'ready' && processExists(state.supervisorPid) && processExists(state.pid)) {
+      const { controlToken, launchUrl } = await openTerminalHostCredentials(state.credentials, signal)
+      if (!await verifyTerminalSupervisor(state, controlToken, signal)) throw new Error('Shared Host identity could not be verified')
+      host = await connectTerminalHost(options, new URL(launchUrl))
+    } else if (invocation.action === 'history') {
+      host = await openTerminalHost(options)
+    } else {
+      throw new Error('Live session commands require an active dsh --shared-host terminal.')
+    }
     const { sessionId } = await loadTerminalSession(host, invocation.sessionId, signal)
     const address = { kind: 'session', sessionId } as const
     const { session } = host.remote
@@ -34,7 +47,7 @@ export async function runTerminalSessionCommand(invocation: Extract<DshInvocatio
       for await (const frame of session.follow({ address, activate: false, assistantStream: true }, signal)) {
         await writeRecord({ ...frame, sessionId })
       }
-    } else if (invocation.action === 'steer') {
+    } else {
       const { items } = requireHostResult(await session.list({}, signal))
       if (!items.some(item => item.sessionId === sessionId && item.running)) {
         throw new Error('There is no active turn to steer.')

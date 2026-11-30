@@ -107,15 +107,15 @@ The approval menu offers **Deny** and **Allow once** for the requesting tool. Fu
 
 ## Configure the interactive Host
 
-`/exit` detaches the terminal. The shared Host keeps the session and eligible background work running. Run `dsh host status` to inspect it, `dsh host open --session <id>` to open a specific session in the browser, and `dsh host stop` to explicitly stop it. A different `--patch` set takes effect after stopping the current Host.
+By default, `dsh` starts a Host for the terminal. `/exit` stops the Host and its active work. Use `dsh --resume <id>` to reopen saved history. Each `DSH_HOME` allows one Host at a time. To open another independent terminal while it runs, use a different `DSH_HOME`.
 
-After an interrupted Host reports stale state, run `dsh host recover` to clear the launch record once both recorded processes have exited. Run `dsh --resume <id>` to reopen a saved session.
+Use `dsh --shared-host` for jobs that should survive terminal exit, several terminals attached to one Host, or `/browser`. Run `dsh host restart` to restart the shared Host and wait for it to become ready. Use `dsh host restart --yes` in a script. Restart ends active work and reuses the recorded working directory and overlays. `dsh host status`, `stop`, `open --session <id>`, and `recover` apply to the shared Host. `recover` clears a ready record after both recorded processes exit.
 
 The interactive Host reads settings and stores workspaces and sessions under `$DSH_HOME/ds-cli-host-0.2`. It can also read API keys from the environment inherited from the invoking shell. A named `--resume` restores a session from this Host.
 
 Reopening a session restores its unsent text in the input. Choose connector and plugin references again after reopening so the current Host can resolve them. The transcript includes committed compaction summaries.
 
-In another shell, run `dsh session history <id>` for the recent saved records or `dsh session events <id>` to follow the same session as JSON Lines. Run `dsh session steer <id> "<instruction>"` to send plain text to the next step of an active turn. Ctrl+C stops the event reader and leaves the terminal session running.
+Run `dsh session history <id>` after leaving a regular terminal, or from another shell while the shared Host runs. With `dsh --shared-host`, use `dsh session events <id>` to follow JSON Lines and `dsh session steer <id> "<instruction>"` to steer an active turn. Ctrl+C stops the event reader.
 
 <a id="use-a-custom-model-provider"></a>
 

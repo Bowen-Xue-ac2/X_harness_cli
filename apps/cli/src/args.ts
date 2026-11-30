@@ -46,9 +46,10 @@ interface PluginInvocation {
 
 /** The resolved `dsh` invocation. Help, version, and errors exit inside {@link parseDshArgs}. */
 export type DshInvocation = ProfileInvocation | DumpConfigInvocation | PluginInvocation | { mode: 'build-info' }
-  | { mode: 'host'; action: 'status' | 'stop' | 'recover'; yes: boolean }
+  | { mode: 'host'; action: 'status' | 'stop' | 'recover' | 'restart'; yes: boolean }
   | { mode: 'host'; action: 'open'; session?: string; printUrl: boolean }
-  | { mode: 'session'; action: 'history' | 'events'; sessionId: string }
+  | { mode: 'session'; action: 'history'; sessionId: string }
+  | { mode: 'session'; action: 'events'; sessionId: string }
   | { mode: 'session'; action: 'steer'; sessionId: string; text: string }
 
 /** Launcher flags shared by the default command and the `web` alias. */
@@ -67,7 +68,7 @@ const collect = (value: string, previous: string[] = []): string[] => [...previo
 
 const CLI_START_OPTIONS = new Set([
   '--choose', '--cwd', '--mode', '-m', '--permission', '--resume', '--no-interactive',
-  '--model', '--provider', '--verbose', '--foreground-host',
+  '--model', '--provider', '--verbose', '--foreground-host', '--shared-host',
 ])
 
 /** The launcher's own help text; each app prints its own. */
@@ -79,7 +80,9 @@ Examples:
   dsh --profile cli                          start an interactive terminal session (same as: dsh cli)
   dsh --profile cli --resume fresh           start a brand-new session
   dsh --profile web --help                   the web app's own flags and help
+  dsh --shared-host                          use a Host that survives terminal exit
   dsh host status                            show the shared terminal Host state
+  dsh host restart                           restart the shared terminal Host
   dsh plugin --profile cli add <package>     install a plugin into the cli profile
 `
 
@@ -230,21 +233,23 @@ export function parseDshArgs(argv: readonly string[], version: string): DshInvoc
       }
     })
 
-  program.command('host').description('inspect, stop, recover or open the shared terminal Host')
-    .argument('<action>', 'status, stop, recover or open')
-    .option('--yes', 'confirm a stop from a noninteractive terminal')
+  program.command('host').description('inspect, stop, restart, recover or open the shared terminal Host')
+    .argument('<action>', 'status, stop, restart, recover or open')
+    .option('--yes', 'confirm a stop or restart from a noninteractive terminal')
     .option('--session <id>', 'Session to open in the browser')
     .option('--print-url', 'print the one-time browser handoff URL')
     .action((action: string, options: { yes?: boolean; session?: string; printUrl?: boolean }) => {
       rejectParentOptions('host')
-      if (action !== 'stop' && options.yes === true) program.error('error: --yes is only valid with dsh host stop')
+      if (action !== 'stop' && action !== 'restart' && options.yes === true) {
+        program.error('error: --yes is only valid with dsh host stop or restart')
+      }
       if (action === 'open') {
         resolved = { mode: 'host', action, printUrl: options.printUrl === true,
           ...(options.session === undefined ? {} : { session: options.session }) }
         return
       }
-      if (action !== 'status' && action !== 'stop' && action !== 'recover') {
-        return program.error('error: choose dsh host status, stop, recover or open')
+      if (action !== 'status' && action !== 'stop' && action !== 'recover' && action !== 'restart') {
+        return program.error('error: choose dsh host status, stop, restart, recover or open')
       }
       if (options.session !== undefined || options.printUrl === true) {
         program.error('error: --session and --print-url are only valid with dsh host open')

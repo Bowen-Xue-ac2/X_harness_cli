@@ -38,7 +38,7 @@ export function launch(
   shell: 'pwsh.exe' | 'bash.exe', cwd: string, vars: Record<string, string>, args = '', mode: 'foreground' | 'shared' = 'foreground',
 ) {
   const { spawn } = requirePty('node-pty') as { spawn(path: string, args: string[], options: object): Pty }
-  const terminalArgs = (mode === 'foreground' ? '--foreground-host ' : '') + args
+  const terminalArgs = args + (mode === 'shared' ? ' --shared-host' : '')
   const command = shell === 'pwsh.exe'
     ? ['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
       `Set-Location -LiteralPath $env:DS_CLI_CASE_DIR; (Get-Command dsh).Source; dsh ${terminalArgs}`]
